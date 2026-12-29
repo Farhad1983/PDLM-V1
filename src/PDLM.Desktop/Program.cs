@@ -38,68 +38,176 @@ sealed class MainForm : Form
     SchemaComparisonResult? result;
     SchemaDifference[] nodes = [];
 
+    static Color C(string hex) => ColorTranslator.FromHtml(hex);
+    readonly Label summary = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
+    readonly Label comparedAt = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight };
+    readonly Label[] counts = Enumerable.Range(0, 4).Select(_ => new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, BackColor = Color.White, Padding = new Padding(12,0,0,0) }).ToArray();
+    readonly TextBox search = new() { PlaceholderText = "Search objects...", Width = 220 };
+    readonly ComboBox filter = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 130 };
+    readonly Label readiness = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
+    void StyleButton(Button b, bool primary = false)
+    {
+        b.FlatStyle = FlatStyle.Flat; b.FlatAppearance.BorderColor = C("#d9e1ee");
+        b.BackColor = primary ? C("#1949c6") : Color.White;
+        b.ForeColor = primary ? Color.White : C("#162540");
+        b.Font = new Font("Segoe UI", 9, FontStyle.Bold);
+        b.Height = 34; b.Padding = new Padding(8,0,8,0); b.UseVisualStyleBackColor = false;
+    }
+    void ResetComparison()
+    {
+        result = null; nodes = []; grid.Rows.Clear(); before.Clear(); after.Clear();
+        generate.Enabled = select.Enabled = clear.Enabled = false; UpdateSummary();
+        status.Text = "Inputs changed. Start comparison.";
+    }
+    void UpdateSummary()
+    {
+        summary.Text = "Comparison results   ·   " + nodes.Length + " differences";
+        counts[0].Text = nodes.Length + "   Differences";
+        counts[1].Text = nodes.Count(d => d.UpdateAction.ToString() == "Change") + "   Changed";
+        counts[2].Text = nodes.Count(d => d.UpdateAction.ToString() == "Add") + "   Source only";
+        counts[3].Text = nodes.Count(d => d.UpdateAction.ToString() == "Delete") + "   Target only";
+        if (result == null) comparedAt.Text = "";
+    }
+    void ApplyFilter()
+    {
+        grid.CurrentCell = null;
+        foreach(DataGridViewRow row in grid.Rows)
+        {
+            var action = Convert.ToString(row.Cells[1].Value) ?? "";
+            var name = Convert.ToString(row.Cells[3].Value) ?? "";
+            var type = Convert.ToString(row.Cells[2].Value) ?? "";
+            row.Visible = (filter.SelectedIndex <= 0 || action == new[] {"","Change","Add","Delete"}[filter.SelectedIndex]) &&
+                (name.Contains(search.Text,StringComparison.OrdinalIgnoreCase) || type.Contains(search.Text,StringComparison.OrdinalIgnoreCase));
+        }
+    }
     public MainForm()
     {
-        Text = "PDLM V1 | SQL Server Schema Compare";
-        Width = 1250; Height = 850; MinimumSize = new Size(850, 600);
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new Padding(12) };
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        var inputs = connectionInputs = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3 };
-        inputs.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 190));
-        inputs.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        inputs.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 90));
-        void Row(string label, TextBox box, Action? browse = null)
+        Text = "PDLM V1 | DB Compare"; ClientSize = new Size(1208, 782);
+        MinimumSize = new Size(1000, 700); StartPosition = FormStartPosition.CenterScreen;
+        AutoScaleMode = AutoScaleMode.Dpi; Font = new Font("Segoe UI", 9);
+        BackColor = C("#f5f7fb"); ForeColor = C("#162540");
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 8, Padding = new Padding(24,0,24,0) };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+        foreach (var h in new[] {42,76,166,45,34,48,42}) layout.RowStyles.Add(new RowStyle(SizeType.Absolute,h));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+        var title = new Label { Text = "PDLM  |  DB Compare", Dock = DockStyle.Fill, BackColor = C("#111d35"), ForeColor = Color.White, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(12,0,0,0), Font = new Font("Segoe UI",11,FontStyle.Bold), Margin = new Padding(0) };
+        layout.Controls.Add(title,0,0);
+        var intro = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2 };
+        intro.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100)); intro.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,230));
+        intro.RowStyles.Add(new RowStyle(SizeType.Percent,60)); intro.RowStyles.Add(new RowStyle(SizeType.Percent,40));
+        intro.Controls.Add(new Label { Text = "Compare databases", Dock = DockStyle.Fill, Font = new Font("Segoe UI",22,FontStyle.Bold), TextAlign = ContentAlignment.BottomLeft },0,0);
+        intro.Controls.Add(new Label { Text = "Connect to a SQL Server database or import a DACPAC snapshot on each side.", Dock = DockStyle.Fill, ForeColor = C("#52627b") },0,1);
+        var tag = new Label { Text = "LIVE DATABASES & SNAPSHOTS", BackColor = C("#eaf1ff"), ForeColor = C("#1949c6"), Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Font = new Font("Segoe UI",8,FontStyle.Bold) };
+        intro.Controls.Add(tag,1,0); intro.SetRowSpan(tag,2); tag.Margin = new Padding(0,20,0,20); layout.Controls.Add(intro,0,1);
+        var inputs = connectionInputs = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
+        inputs.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50)); inputs.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
+        void RefreshReady()
         {
-            int i = inputs.RowCount++;
-            inputs.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            inputs.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left }, 0, i);
-            inputs.Controls.Add(box, 1, i);
-            if (browse != null) { var b = new Button { Text = box == source || box == target ? "Connect..." : "Browse...", AutoSize = true }; b.Click += (_, _) => browse(); inputs.Controls.Add(b, 2, i); }
+            bool a = sourceConnection.Length > 0 || sourceFile.Text.Length > 0, b = targetConnection.Length > 0 || targetFile.Text.Length > 0;
+            readiness.Text = a && b ? "Both inputs are ready" : "Choose Source and Target to compare";
+            readiness.ForeColor = a && b ? C("#16654c") : C("#52627b");
         }
-        void Browse(TextBox box) { using var d = new OpenFileDialog { Filter = "DACPAC (*.dacpac)|*.dacpac" }; if (d.ShowDialog() == DialogResult.OK) box.Text = d.FileName; }
-        void Configure(bool isSource)
+        Control Card(bool isSource)
         {
-            using var dialog = new ConnectionDialog(isSource ? "Source" : "Target", isSource ? sourceConnection : targetConnection);
-            if (dialog.ShowDialog(this) != DialogResult.OK) return;
-            var cs = new SqlConnectionStringBuilder(dialog.ConnectionString);
-            var summary = cs.DataSource + " / " + cs.InitialCatalog + (cs.IntegratedSecurity ? " (Windows)" : " (SQL Login)");
-            if (isSource) { sourceConnection = dialog.ConnectionString; source.Text = summary; sourceFile.Clear(); }
-            else { targetConnection = dialog.ConnectionString; target.Text = summary; targetFile.Clear(); }
-            result = null; nodes = []; grid.Rows.Clear(); before.Clear(); after.Clear(); generate.Enabled = select.Enabled = clear.Enabled = false;
-            status.Text = "Connection configured. Run Extract + Compare.";
+            var card = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Color.White, CellBorderStyle = TableLayoutPanelCellBorderStyle.None, Padding = new Padding(13,9,13,9), ColumnCount = 2, RowCount = 4 };
+            card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,65)); card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,35));
+            card.RowStyles.Add(new RowStyle(SizeType.Absolute,28)); card.RowStyles.Add(new RowStyle(SizeType.Absolute,38)); card.RowStyles.Add(new RowStyle(SizeType.Absolute,44)); card.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+            var state = new Label { Text = "Not configured", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight, ForeColor = C("#52627b") };
+            var detail = new Label { Text = "No database or snapshot selected", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, Font = new Font("Segoe UI",10,FontStyle.Bold) };
+            var edit = new Button { Text = "Configure...", Dock = DockStyle.Fill };
+            var live = new Button { Text = "Connect to database", Dock = DockStyle.Fill };
+            var file = new Button { Text = "Import from file", Dock = DockStyle.Fill };
+            var sub = new Label { Text = "SQL Server · DACPAC", Dock = DockStyle.Fill, ForeColor = C("#52627b"), AutoEllipsis = true };
+            card.Controls.Add(new Label { Text = isSource ? "Source" : "Target", Font = new Font("Segoe UI",12,FontStyle.Bold), Dock = DockStyle.Fill },0,0);
+            card.Controls.Add(state,1,0); card.Controls.Add(live,0,1); card.Controls.Add(file,1,1);
+            card.Controls.Add(detail,0,2); card.Controls.Add(edit,1,2);
+            card.Controls.Add(sub,0,3); card.SetColumnSpan(sub,2);
+            foreach(var b in new[] {live,file,edit}) StyleButton(b);
+            bool fileMode = false;
+            void UpdateCard()
+            {
+                var path = isSource ? sourceFile.Text : targetFile.Text;
+                var conn = isSource ? sourceConnection : targetConnection;
+                state.Text = fileMode ? "Imported" : "Configured"; state.ForeColor = C("#16654c"); state.BackColor = C("#e8f6ee");
+                if(fileMode) { detail.Text = Path.GetFileName(path); sub.Text = "DACPAC snapshot · " + (new FileInfo(path).Length / 1024.0).ToString("N0") + " KB"; }
+                else { var cs = new SqlConnectionStringBuilder(conn); detail.Text = cs.InitialCatalog; sub.Text = "SQL Server · " + cs.DataSource; }
+                edit.Text = fileMode ? "Browse files" : "Edit connection";
+                live.BackColor = fileMode ? C("#f2f6fc") : C("#eaf1ff"); file.BackColor = fileMode ? C("#eaf1ff") : C("#f2f6fc");
+                ResetComparison(); RefreshReady();
+            }
+            void Connect()
+            {
+                using var dialog = new ConnectionDialog(isSource ? "Source" : "Target",isSource ? sourceConnection : targetConnection);
+                if(dialog.ShowDialog(this) != DialogResult.OK) return;
+                if(isSource) { sourceConnection = dialog.ConnectionString; sourceFile.Clear(); } else { targetConnection = dialog.ConnectionString; targetFile.Clear(); }
+                fileMode = false; UpdateCard();
+            }
+            void Import()
+            {
+                using var d = new OpenFileDialog { Filter = "DACPAC (*.dacpac)|*.dacpac", CheckFileExists = true };
+                if(d.ShowDialog(this) != DialogResult.OK) return;
+                try { using var pkg = DacPackage.Load(d.FileName); } catch(Exception ex) { ShowFailure("Import DACPAC",ex); return; }
+                if(!isSource) {
+                    using var prompt = new Form { Text = "Target database name", ClientSize = new Size(440,120), StartPosition = FormStartPosition.CenterParent };
+                    var entry = new TextBox { Dock = DockStyle.Top, Text = targetName.Text };
+                    var ok = new Button { Text = "OK", Dock = DockStyle.Bottom, DialogResult = DialogResult.OK };
+                    prompt.Controls.Add(entry); prompt.Controls.Add(ok); prompt.AcceptButton = ok;
+                    if(prompt.ShowDialog(this) != DialogResult.OK || string.IsNullOrWhiteSpace(entry.Text)) return;
+                    targetName.Text = entry.Text.Trim();
+                }
+                if(isSource) { sourceFile.Text = d.FileName; sourceConnection = ""; } else { targetFile.Text = d.FileName; targetConnection = ""; }
+                fileMode = true; UpdateCard();
+            }
+            live.Click += (_,_) => Connect(); file.Click += (_,_) => Import(); edit.Click += (_,_) => { if(fileMode) Import(); else Connect(); };
+            return card;
         }
-        Row("Source database", source, () => Configure(true));
-        Row("Source DACPAC (optional)", sourceFile, () => Browse(sourceFile));
-        Row("Target database", target, () => Configure(false));
-        Row("Target DACPAC (optional)", targetFile, () => Browse(targetFile));
-        Row("Target DB name (file mode)", targetName);
-        Row("Output folder", folder, () => { using var d = new FolderBrowserDialog(); if (d.ShowDialog() == DialogResult.OK) folder.Text = d.SelectedPath; });
-        var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
-        buttons.WrapContents = true;
-        buttons.Controls.AddRange([extractSource, extractTarget, compare, generate, select, clear, deletes]);
-        grid.Columns.Add(new DataGridViewCheckBoxColumn { Name = "Use", HeaderText = "Include", FillWeight = 15 });
-        grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Action", ReadOnly = true, FillWeight = 20 });
-        grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Type", ReadOnly = true, FillWeight = 35 });
-        grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Object", ReadOnly = true });
-        grid.CurrentCellDirtyStateChanged += (_, _) => { if (grid.IsCurrentCellDirty) grid.CommitEdit(DataGridViewDataErrorContexts.Commit); };
-        grid.SelectionChanged += (_, _) => Preview();
-        var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical };
-        var tabs1 = new TabControl { Dock = DockStyle.Fill }; var page1 = new TabPage("Target / Before"); page1.Controls.Add(before); tabs1.TabPages.Add(page1);
-        var tabs2 = new TabControl { Dock = DockStyle.Fill }; var page2 = new TabPage("Source / Desired"); page2.Controls.Add(after); tabs2.TabPages.Add(page2);
-        split.Panel1.Controls.Add(tabs1); split.Panel2.Controls.Add(tabs2);
-        layout.Controls.Add(inputs, 0, 0); layout.Controls.Add(buttons, 0, 1); layout.Controls.Add(grid, 0, 2); layout.Controls.Add(split, 0, 3); layout.Controls.Add(status, 0, 4);
-        Controls.Add(layout);
-        extractSource.Click += async (_, _) => await ExportSnapshot(true);
-        extractTarget.Click += async (_, _) => await ExportSnapshot(false);
-        compare.Click += async (_, _) => await CaptureAndCompareAsync();
-        generate.Click += async (_, _) => await Export();
-        select.Click += (_, _) => { foreach (DataGridViewRow row in grid.Rows) row.Cells[0].Value = nodes[row.Index].UpdateAction.ToString() != "Delete"; };
-        clear.Click += (_, _) => { foreach (DataGridViewRow row in grid.Rows) row.Cells[0].Value = false; };
-        deletes.CheckedChanged += (_, _) => { if (!deletes.Checked) foreach (DataGridViewRow row in grid.Rows) if (nodes[row.Index].UpdateAction.ToString() == "Delete") row.Cells[0].Value = false; };
+        inputs.Controls.Add(Card(true),0,0); inputs.Controls.Add(Card(false),1,0); layout.Controls.Add(inputs,0,2);
+        var actions = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2 };
+        actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100)); actions.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = false };
+        extractSource.Text = "Export source"; extractTarget.Text = "Export target"; compare.Text = "Start comparison";
+        var outputButton = new Button { Text = "Output folder", AutoSize = true }; outputButton.Click += (_,_) => { using var d = new FolderBrowserDialog(); if(d.ShowDialog(this)==DialogResult.OK) { folder.Text=d.SelectedPath; status.Text="Output: "+folder.Text; } };
+        foreach(var b in new[] {outputButton,extractSource,extractTarget,compare,generate,select,clear}) StyleButton(b,b==compare || b==generate);
+        buttons.Controls.AddRange([outputButton,extractSource,extractTarget,compare]); actions.Controls.Add(readiness,0,0); actions.Controls.Add(buttons,1,0); layout.Controls.Add(actions,0,3);
+        var heading = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2 }; heading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,65)); heading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,35));
+        summary.Font = new Font("Segoe UI",13,FontStyle.Bold); heading.Controls.Add(summary,0,0); heading.Controls.Add(comparedAt,1,0); layout.Controls.Add(heading,0,4);
+        var stats = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4 }; for(int i=0;i<4;i++){stats.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,25)); counts[i].Font=new Font("Segoe UI",11,FontStyle.Bold); stats.Controls.Add(counts[i],i,0);} layout.Controls.Add(stats,0,5);
+        var toolbar = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, BackColor = Color.White };
+        filter.Items.AddRange(["Differences","Changed","Source only","Target only"]); filter.SelectedIndex=0;
+        select.Text = "Select adds / changes"; clear.Text = "Clear"; deletes.Text = "Allow deletes";
+        toolbar.Controls.AddRange([filter,search,select,clear,deletes,generate]); layout.Controls.Add(toolbar,0,6);
+        grid.BackgroundColor=Color.White; grid.BorderStyle=BorderStyle.None; grid.EnableHeadersVisualStyles=false;
+        grid.ColumnHeadersDefaultCellStyle.BackColor=C("#e9edf6"); grid.ColumnHeadersDefaultCellStyle.ForeColor=C("#52627b"); grid.ColumnHeadersHeight=30;
+        grid.DefaultCellStyle.ForeColor=C("#162540"); grid.DefaultCellStyle.SelectionBackColor=C("#eaf1ff"); grid.DefaultCellStyle.SelectionForeColor=C("#162540"); grid.AlternatingRowsDefaultCellStyle.BackColor=C("#f8faff"); grid.GridColor=C("#d9e1ee"); grid.RowTemplate.Height=32;
+        grid.Columns.Add(new DataGridViewCheckBoxColumn { Name="Use", HeaderText="Include", FillWeight=14 });
+        grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText="Status", ReadOnly=true, FillWeight=25 });
+        grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText="Type", ReadOnly=true, FillWeight=28 });
+        grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText="Object", ReadOnly=true, FillWeight=85 });
+        grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText="Source", ReadOnly=true, FillWeight=25 });
+        grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText="Target", ReadOnly=true, FillWeight=25 });
+        grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText="Details", ReadOnly=true, FillWeight=35 });
+        foreach(DataGridViewColumn col in grid.Columns) col.SortMode=DataGridViewColumnSortMode.NotSortable;
+        grid.CellFormatting += (_,e) => { if(e.RowIndex>=0 && e.ColumnIndex==1) { var a=Convert.ToString(e.Value); e.Value=a=="Add"?"Source only":a=="Delete"?"Target only":"Changed"; e.CellStyle.BackColor=C(a=="Add"?"#eaf1ff":a=="Delete"?"#eee8f8":"#fff2d6"); e.CellStyle.ForeColor=C(a=="Add"?"#1949c6":a=="Delete"?"#63428a":"#946000"); e.FormattingApplied=true; } };
+        grid.CurrentCellDirtyStateChanged += (_,_) => { if(grid.IsCurrentCellDirty) grid.CommitEdit(DataGridViewDataErrorContexts.Commit); };
+        grid.SelectionChanged += (_,_) => Preview();
+        search.TextChanged += (_,_) => ApplyFilter(); filter.SelectedIndexChanged += (_,_) => ApplyFilter();
+        var split = new SplitContainer { Dock=DockStyle.Fill, Orientation=Orientation.Horizontal };
+        split.Panel1.Controls.Add(grid);
+        var sql = new SplitContainer { Dock=DockStyle.Fill, Orientation=Orientation.Vertical };
+        var tabs1=new TabControl { Dock=DockStyle.Fill }; var page1=new TabPage("Target / Before"); page1.Controls.Add(before); tabs1.TabPages.Add(page1);
+        var tabs2=new TabControl { Dock=DockStyle.Fill }; var page2=new TabPage("Source / Desired"); page2.Controls.Add(after); tabs2.TabPages.Add(page2);
+        sql.Panel1.Controls.Add(tabs1); sql.Panel2.Controls.Add(tabs2); split.Panel2.Controls.Add(sql);
+        layout.Controls.Add(split,0,7);
+        var bottom = new Panel { Dock=DockStyle.Bottom, Height=29, BackColor=C("#e9edf6"), Padding=new Padding(24,5,24,0) }; status.Dock=DockStyle.Fill; status.AutoEllipsis=true; bottom.Controls.Add(status);
+        Controls.Add(layout); Controls.Add(bottom);
+        Shown += (_,_) => { if(split.Height>150) split.SplitterDistance=Math.Max(70,split.Height*2/3); if(sql.Width>100) sql.SplitterDistance=sql.Width/2; };
+        extractSource.Click += async (_,_) => await ExportSnapshot(true); extractTarget.Click += async (_,_) => await ExportSnapshot(false);
+        compare.Click += async (_,_) => await CaptureAndCompareAsync(); generate.Click += async (_,_) => await Export();
+        select.Click += (_,_) => { foreach(DataGridViewRow row in grid.Rows) row.Cells[0].Value=nodes[row.Index].UpdateAction.ToString()!="Delete"; };
+        clear.Click += (_,_) => { foreach(DataGridViewRow row in grid.Rows) row.Cells[0].Value=false; };
+        deletes.CheckedChanged += (_,_) => { if(!deletes.Checked) foreach(DataGridViewRow row in grid.Rows) if(nodes[row.Index].UpdateAction.ToString()=="Delete") row.Cells[0].Value=false; };
+        grid.CellBeginEdit += (_,e) => { if(e.RowIndex>=0 && e.ColumnIndex==0 && !deletes.Checked && nodes[e.RowIndex].UpdateAction.ToString()=="Delete") e.Cancel=true; };
+        UpdateSummary(); RefreshReady();
     }
 
     static SchemaComparisonResult Compare(string src, string dst)
@@ -135,7 +243,7 @@ sealed class MainForm : Form
     {
         extractSource.Enabled = extractTarget.Enabled = !busy;
         compare.Enabled = !busy; generate.Enabled = select.Enabled = clear.Enabled = !busy && result != null;
-        grid.Enabled = !busy; deletes.Enabled = !busy; if (connectionInputs != null) connectionInputs.Enabled = !busy;
+        grid.Enabled = !busy; deletes.Enabled = !busy; search.Enabled = filter.Enabled = !busy; if (connectionInputs != null) connectionInputs.Enabled = !busy;
     }
 
     void ShowFailure(string stage, Exception ex, ConcurrentQueue<string>? diagnostics = null)
@@ -192,7 +300,7 @@ sealed class MainForm : Form
 
     async Task CaptureAndCompareAsync()
     {
-        result = null; grid.Rows.Clear(); nodes = []; before.Clear(); after.Clear(); Busy(true);
+        result = null; grid.Rows.Clear(); nodes = []; before.Clear(); after.Clear(); UpdateSummary(); Busy(true);
         var stage = "Prepare output folder";
         var diagnostics = new ConcurrentQueue<string>();
         var a = sourceConnection; var b = targetConnection; var af = sourceFile.Text; var bf = targetFile.Text; var db = targetName.Text.Trim(); var dir = folder.Text;
@@ -217,8 +325,9 @@ sealed class MainForm : Form
             foreach (var d in nodes)
             {
                 var obj = d.SourceObject ?? d.TargetObject;
-                grid.Rows.Add(false, d.UpdateAction.ToString(), obj?.ObjectType.Name ?? "Property", obj?.Name.ToString() ?? "(model property)");
+                grid.Rows.Add(false, d.UpdateAction.ToString(), obj?.ObjectType.Name ?? "Property", obj?.Name.ToString() ?? "(model property)", d.SourceObject == null ? "—" : "Present", d.TargetObject == null ? "—" : "Present", d.UpdateAction.ToString() == "Add" ? "Not in target" : d.UpdateAction.ToString() == "Delete" ? "Not in source" : "Definition differs");
             }
+            UpdateSummary(); comparedAt.Text = "Last compared " + DateTime.Now.ToString("g"); ApplyFilter();
             status.Text = $"{nodes.Length} differences. Select desired objects. Snapshots: {output}";
         }
         catch (Exception ex) { result = null; status.Text = "Failed: " + stage; ShowFailure(stage, ex, diagnostics); }
