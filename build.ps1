@@ -17,6 +17,9 @@ if (Test-Path -LiteralPath $exe) {
     }
 }
 
-dotnet publish src/PDLM.Desktop/PDLM.Desktop.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o dist
+# DacFx requires physical assembly paths. Publish to a clean folder.
+$dist = Join-Path $PSScriptRoot 'dist'
+if (Test-Path -LiteralPath $dist) { Remove-Item -LiteralPath $dist -Recurse -Force }
+dotnet publish src/PDLM.Desktop/PDLM.Desktop.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o dist
 if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
 Write-Host "Executable: $exe"
