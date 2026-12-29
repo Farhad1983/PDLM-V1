@@ -30,3 +30,10 @@ For SQL authentication, provide User ID and Password in the connection string lo
 - MVP source is not yet validated against PetroERP databases. Build and runtime verification on Windows is required.
 
 Engine: Microsoft.SqlServer.DacFx 162.2.111 (pinned for initial validation).
+
+## Standalone DACPAC export and offline support
+- Configure only the Source SQL Server connection and click **Export Source DACPAC...** to save a schema-only snapshot. No target is required.
+- Configure only the Target SQL Server connection and click **Export Target DACPAC...** to capture the customer's schema independently.
+- Choose the output path and filename in the Save dialog. The default name includes database name and timestamp. The package is opened for validation before moving it to the destination.
+- On a customer's offline machine, select the received file as Source DACPAC, connect to the local target database, then Extract + Compare and Export selected SQL. Two existing DACPACs also work offline, with the destination database name supplied explicitly.
+- The published application and dependencies must already be installed/copied locally. Internet is not required for local extraction or comparison. Use trusted encrypted transfer for sensitive schema definitions. No email is sent by PDLM.
