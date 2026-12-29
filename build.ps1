@@ -1,5 +1,22 @@
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
+
+$exe = Join-Path $PSScriptRoot 'dist\PDLM.exe'
+$running = @(Get-Process -Name PDLM -ErrorAction SilentlyContinue | Where-Object {
+    try { $_.Path -eq $exe } catch { $false }
+})
+if ($running.Count -gt 0) {
+    throw "PDLM.exe is running (PID: $($running.Id -join ', ')). Close PDLM and run build.ps1 again. No process was stopped."
+}
+if (Test-Path -LiteralPath $exe) {
+    try {
+        $stream = [System.IO.File]::Open($exe, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+        $stream.Dispose()
+    } catch {
+        throw "Cannot replace '$exe'. Close PDLM and check file permissions or antivirus locks. Details: $($_.Exception.Message)"
+    }
+}
+
 dotnet publish src/PDLM.Desktop/PDLM.Desktop.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o dist
 if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
-Write-Host "Executable: $PSScriptRoot\dist\PDLM.exe"
+Write-Host "Executable: $exe"
