@@ -1,10 +1,30 @@
-# PDLM V1
+# PDLM V1 — Windows desktop
+A small WinForms SQL Server schema comparison and script export tool. No web server, browser, or automatic database deployment.
 
-Local web tool for SQL Server schema snapshots, selective schema comparison and SQL script export. No database deployment is performed.
+## Build and run
+On Windows x64, install the .NET 8 SDK. From the repository directory run:
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build.ps1
+```
+Run dist/PDLM.exe. The publish configuration is self-contained and requests single-file packaging; keep any accompanying publish files with the executable. No SSMS is needed for comparison.
 
-## Run
-Install .NET 8 SDK, then run `dotnet run --project src/PDLM --no-launch-profile`. Open http://localhost:5080 on the same machine. Do not expose this unauthenticated prototype to a network.
+## Usage
+1. Source = desired Development schema; Target = current customer schema.
+2. Enter each connection string, or browse to a trusted existing DACPAC. A selected file takes precedence over its connection string.
+3. For an offline target, enter the actual destination database name.
+4. Choose an output folder and click Extract + Compare.
+5. Review before/after definitions and tick the desired object-level changes. No change is selected initially. Delete selection requires explicit opt-in.
+6. Export selected SQL. Dependency conflicts block export. Each comparison creates a timestamped folder containing both DACPAC files; each export adds the SQL and selection manifest.
 
-Enter two SQL Server connection strings (including Initial Catalog) or upload schema-only DACPAC files. Source is the desired development schema; target is the customer schema. Download both snapshots, select object-level changes, then generate SQL. Deletions are excluded by default. Dependency conflicts block generation. Review the script and test on a restored database before execution in SQLCMD mode. No row data is migrated. Cross-database references and SQLCMD variables may require manual setup. Never commit actual snapshots, scripts or credentials to this public repository.
+Example (Windows authentication): `Server=localhost;Initial Catalog=PetroERP;Integrated Security=True;Encrypt=True;TrustServerCertificate=False`.
+For SQL authentication, provide User ID and Password in the connection string locally. Connection strings are not saved by this application. Use a valid TLS certificate and least-privilege metadata access.
 
-Build: `dotnet build src/PDLM`. This MVP is intended for local validation before integration into PetroERP Admin.
+## Boundaries
+- Schema-only; no row data migration, backup, or script execution.
+- Selection is at the top-level DacFx difference/object level; related child changes may be grouped.
+- Review every generated operation, including incidental table rebuilds, constraint or index changes. Explicit delete selection and BlockOnPossibleDataLoss are not a guarantee of safe execution.
+- Recompare against live customer schema before using an offline-generated script. Test on a restored database; review SQLCMD variables and cross-database references. Use SQLCMD mode when required.
+- Imported DACPACs must be trusted schema-only packages. Snapshots and SQL can contain sensitive definitions; this repository is public. Do not commit credentials or customer artifacts.
+- MVP source is not yet validated against PetroERP databases. Build and runtime verification on Windows is required.
+
+Engine: Microsoft.SqlServer.DacFx 162.2.111 (pinned for initial validation).
