@@ -95,7 +95,7 @@ sealed class MainForm : Form
         Controls.Add(layout);
         extractSource.Click += async (_, _) => await ExportSnapshot(true);
         extractTarget.Click += async (_, _) => await ExportSnapshot(false);
-        compare.Click += async (_, _) => await Capture();
+        compare.Click += async (_, _) => await CaptureAndCompareAsync();
         generate.Click += async (_, _) => await Export();
         select.Click += (_, _) => { foreach (DataGridViewRow row in grid.Rows) row.Cells[0].Value = nodes[row.Index].UpdateAction.ToString() != "Delete"; };
         clear.Click += (_, _) => { foreach (DataGridViewRow row in grid.Rows) row.Cells[0].Value = false; };
@@ -190,7 +190,7 @@ sealed class MainForm : Form
         finally { try { File.Delete(temporary); } catch { } Busy(false); }
     }
 
-    async Task Capture()
+    async Task CaptureAndCompareAsync()
     {
         result = null; grid.Rows.Clear(); nodes = []; before.Clear(); after.Clear(); Busy(true);
         var stage = "Prepare output folder";
