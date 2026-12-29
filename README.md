@@ -10,11 +10,13 @@ Run dist/PDLM.exe. The publish configuration is self-contained and requests sing
 
 ## Usage
 1. Source = desired Development schema; Target = current customer schema.
-2. Enter each connection string, or browse to a trusted existing DACPAC. A selected file takes precedence over its connection string.
+2. Click Connect... for Source and Target. Enter the SQL Server name or instance, choose Windows or SQL authentication, configure encryption and timeout, load accessible databases, and test the connection. Alternatively browse to a trusted existing DACPAC. A selected file takes precedence over its connection settings.
 3. For an offline target, enter the actual destination database name.
 4. Choose an output folder and click Extract + Compare.
 5. Review before/after definitions and tick the desired object-level changes. No change is selected initially. Delete selection requires explicit opt-in.
 6. Export selected SQL. Dependency conflicts block export. Each comparison creates a timestamped folder containing both DACPAC files; each export adds the SQL and selection manifest.
+
+The connection dialog remembers recent server/database settings under %LOCALAPPDATA%/PDLM/connections.json. Passwords and login names are not persisted; the active connection string is held in memory only.
 
 Example (Windows authentication): `Server=localhost;Initial Catalog=PetroERP;Integrated Security=True;Encrypt=True;TrustServerCertificate=False`.
 For SQL authentication, provide User ID and Password in the connection string locally. Connection strings are not saved by this application. Use a valid TLS certificate and least-privilege metadata access.
