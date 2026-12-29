@@ -6,7 +6,7 @@ On Windows x64, install the .NET 8 SDK. From the repository directory run:
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
-Run dist/PDLM.exe. The publish configuration is self-contained and requests single-file packaging; keep any accompanying publish files with the executable. No SSMS is needed for comparison.
+Run dist/PDLM.exe. The publish configuration is self-contained, folder-based (PublishSingleFile=false). Copy the entire dist folder, not only PDLM.exe. The build script removes the previous dist directory; never store user data there. DacFx requires physical assembly paths during DACPAC finalization. No SSMS is needed for comparison.
 
 ## Usage
 1. Source = desired Development schema; Target = current customer schema.
