@@ -30,23 +30,27 @@ sealed class ConnectionDialog : Form
     {
         Text = title + " — Connect to SQL Server";
         StartPosition = FormStartPosition.CenterParent;
-        ClientSize = new Size(530, 390);
-        AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink;
-        AutoScaleMode = AutoScaleMode.Font;
-        FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false;
+        AutoSize = false;
+        AutoScaleMode = AutoScaleMode.Dpi;
+        FormBorderStyle = FormBorderStyle.Sizable; MaximizeBox = false; MinimizeBox = false;
         Font = new Font("Segoe UI", 10);
-        var root = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, Padding = new Padding(12), GrowStyle = TableLayoutPanelGrowStyle.AddRows };
+        ClientSize = new Size(560, 420);
+        MinimumSize = SizeFromClientSize(new Size(540, 420));
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, AutoScroll = true, ColumnCount = 1, RowCount = 6, Padding = new Padding(12), GrowStyle = TableLayoutPanelGrowStyle.FixedSize };
+        for (int i = 0; i < 6; i++) root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         errors.ContainerControl = this;
-        root.Controls.Add(new Label { Text = "Connect to Database Engine", Font = new Font("Segoe UI", 16, FontStyle.Bold), AutoSize = true });
-        fields.Dock = DockStyle.Top; fields.Margin = new Padding(0,4,0,4);
+        root.Controls.Add(new Label { Text = "Connect to Database Engine", Font = new Font("Segoe UI", 16, FontStyle.Bold), AutoSize = true, Dock = DockStyle.Fill }, 0, 0);
+        fields.Dock = DockStyle.Fill; fields.AutoSize = false; fields.RowCount = 7; fields.Height = 224; fields.Margin = new Padding(0,4,0,4);
         fields.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 145)); fields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-        void Row(string caption, Control control) { int i = fields.RowCount++; fields.RowStyles.Add(new RowStyle(SizeType.AutoSize)); fields.Controls.Add(new Label { Text = caption, AutoSize = true, Anchor = AnchorStyles.Left },0,i); control.Margin = new Padding(3,3,22,3); control.Dock = DockStyle.Fill; fields.Controls.Add(control,1,i); }
+        int fieldRow = 0;
+        void Row(string caption, Control control) { int i = fieldRow++; fields.RowStyles.Add(new RowStyle(SizeType.Absolute, 32)); fields.Controls.Add(new Label { Text = caption, AutoSize = true, Anchor = AnchorStyles.Left },0,i); control.Margin = new Padding(3,3,22,3); control.Dock = DockStyle.Fill; fields.Controls.Add(control,1,i); }
         auth.Items.AddRange(["Windows Authentication", "SQL Server Authentication"]); auth.SelectedIndex = 0;
         encryption.Items.AddRange(["Mandatory (recommended)", "Optional"]); encryption.SelectedIndex = 0;
         Row("Server name", server); Row("Authentication",auth); Row("Login",login); Row("Password",password); Row("Database",db); Row("Encryption",encryption); Row("Connection timeout",timeout);
-        root.Controls.Add(fields); root.Controls.Add(trust); root.Controls.Add(remember);
-        var buttons = new FlowLayoutPanel { AutoSize = true, WrapContents = false }; buttons.Controls.AddRange([test,connect,cancel]); root.Controls.Add(buttons); root.Controls.Add(status);
+        root.RowStyles[1] = new RowStyle(SizeType.Absolute, 232);
+        root.Controls.Add(fields,0,1); root.Controls.Add(trust,0,2); root.Controls.Add(remember,0,3);
+        var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true }; buttons.Controls.AddRange([test,connect,cancel]); root.Controls.Add(buttons,0,4); root.Controls.Add(status,0,5);
         Controls.Add(root); CancelButton = cancel;
         auth.SelectedIndexChanged += (_,_) => ToggleAuth();
         server.SelectionChangeCommitted += (_,_) => { var p = history.FirstOrDefault(x => x.Server == server.Text); if (p != null) { auth.SelectedIndex = p.Windows ? 0 : 1; db.Text = p.Database; encryption.SelectedIndex = p.Encrypt ? 0 : 1; trust.Checked = p.Trust; login.Clear(); password.Clear(); } };
