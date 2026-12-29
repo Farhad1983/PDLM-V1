@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>PDLM</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup><PackageReference Include="Microsoft.SqlServer.DacFx" Version="162.2.111" /></ItemGroup>
+</Project>
