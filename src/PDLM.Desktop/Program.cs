@@ -13,8 +13,8 @@ internal static class Program
 
 sealed class MainForm : Form
 {
-    readonly TextBox source = new() { Dock = DockStyle.Fill, UseSystemPasswordChar = true };
-    readonly TextBox target = new() { Dock = DockStyle.Fill, UseSystemPasswordChar = true };
+    readonly TextBox source = new() { Dock = DockStyle.Fill, ReadOnly = true };
+    readonly TextBox target = new() { Dock = DockStyle.Fill, ReadOnly = true };
     readonly TextBox sourceFile = new() { Dock = DockStyle.Fill };
     readonly TextBox targetFile = new() { Dock = DockStyle.Fill };
     readonly TextBox targetName = new() { Dock = DockStyle.Fill };
@@ -28,6 +28,8 @@ sealed class MainForm : Form
     readonly Button select = new() { Text = "Select adds / changes", AutoSize = true, Enabled = false };
     readonly Button clear = new() { Text = "Clear selection", AutoSize = true, Enabled = false };
     readonly CheckBox deletes = new() { Text = "Allow explicit delete selection", AutoSize = true };
+    string sourceConnection = "", targetConnection = "";
+    TableLayoutPanel? connectionInputs;
     string? srcPath, dstPath, output, database;
     SchemaComparisonResult? result;
     SchemaDifference[] nodes = [];
@@ -42,7 +44,7 @@ sealed class MainForm : Form
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        var inputs = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3 };
+        var inputs = connectionInputs = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3 };
         inputs.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 190));
         inputs.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         inputs.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 90));
@@ -52,12 +54,23 @@ sealed class MainForm : Form
             inputs.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             inputs.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left }, 0, i);
             inputs.Controls.Add(box, 1, i);
-            if (browse != null) { var b = new Button { Text = "Browse...", AutoSize = true }; b.Click += (_, _) => browse(); inputs.Controls.Add(b, 2, i); }
+            if (browse != null) { var b = new Button { Text = box == source || box == target ? "Connect..." : "Browse...", AutoSize = true }; b.Click += (_, _) => browse(); inputs.Controls.Add(b, 2, i); }
         }
         void Browse(TextBox box) { using var d = new OpenFileDialog { Filter = "DACPAC (*.dacpac)|*.dacpac" }; if (d.ShowDialog() == DialogResult.OK) box.Text = d.FileName; }
-        Row("Source connection string", source);
+        void Configure(bool isSource)
+        {
+            using var dialog = new ConnectionDialog(isSource ? "Source" : "Target", isSource ? sourceConnection : targetConnection);
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            var cs = new SqlConnectionStringBuilder(dialog.ConnectionString);
+            var summary = cs.DataSource + " / " + cs.InitialCatalog + (cs.IntegratedSecurity ? " (Windows)" : " (SQL Login)");
+            if (isSource) { sourceConnection = dialog.ConnectionString; source.Text = summary; sourceFile.Clear(); }
+            else { targetConnection = dialog.ConnectionString; target.Text = summary; targetFile.Clear(); }
+            result = null; nodes = []; grid.Rows.Clear(); before.Clear(); after.Clear(); generate.Enabled = select.Enabled = clear.Enabled = false;
+            status.Text = "Connection configured. Run Extract + Compare.";
+        }
+        Row("Source database", source, () => Configure(true));
         Row("Source DACPAC (optional)", sourceFile, () => Browse(sourceFile));
-        Row("Target connection string", target);
+        Row("Target database", target, () => Configure(false));
         Row("Target DACPAC (optional)", targetFile, () => Browse(targetFile));
         Row("Target DB name (file mode)", targetName);
         Row("Output folder", folder, () => { using var d = new FolderBrowserDialog(); if (d.ShowDialog() == DialogResult.OK) folder.Text = d.SelectedPath; });
@@ -112,13 +125,13 @@ sealed class MainForm : Form
     void Busy(bool busy)
     {
         compare.Enabled = !busy; generate.Enabled = select.Enabled = clear.Enabled = !busy && result != null;
-        grid.Enabled = !busy; deletes.Enabled = !busy;
+        grid.Enabled = !busy; deletes.Enabled = !busy; if (connectionInputs != null) connectionInputs.Enabled = !busy;
     }
 
     async Task Capture()
     {
         result = null; grid.Rows.Clear(); nodes = []; before.Clear(); after.Clear(); Busy(true);
-        var a = source.Text; var b = target.Text; var af = sourceFile.Text; var bf = targetFile.Text; var db = targetName.Text.Trim(); var dir = folder.Text;
+        var a = sourceConnection; var b = targetConnection; var af = sourceFile.Text; var bf = targetFile.Text; var db = targetName.Text.Trim(); var dir = folder.Text;
         try
         {
             output = Path.Combine(Path.GetFullPath(dir), DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..8]);
