@@ -1,0 +1,9 @@
+**/bin/
+**/obj/
+dist/
+*.dacpac
+*.bacpac
+*.bak
+Update-*.sql
+*.selection.txt
+.env
