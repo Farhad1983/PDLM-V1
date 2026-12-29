@@ -23,6 +23,8 @@ sealed class MainForm : Form
     readonly TextBox before = new() { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Font = new Font("Consolas", 10) };
     readonly TextBox after = new() { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Font = new Font("Consolas", 10) };
     readonly Label status = new() { AutoSize = true, Text = "Ready. Source = Development; Target = Customer." };
+    readonly Button extractSource = new() { Text = "Export Source DACPAC...", AutoSize = true };
+    readonly Button extractTarget = new() { Text = "Export Target DACPAC...", AutoSize = true };
     readonly Button compare = new() { Text = "Extract + Compare", AutoSize = true };
     readonly Button generate = new() { Text = "Export selected SQL", AutoSize = true, Enabled = false };
     readonly Button select = new() { Text = "Select adds / changes", AutoSize = true, Enabled = false };
@@ -75,7 +77,8 @@ sealed class MainForm : Form
         Row("Target DB name (file mode)", targetName);
         Row("Output folder", folder, () => { using var d = new FolderBrowserDialog(); if (d.ShowDialog() == DialogResult.OK) folder.Text = d.SelectedPath; });
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
-        buttons.Controls.AddRange([compare, generate, select, clear, deletes]);
+        buttons.WrapContents = true;
+        buttons.Controls.AddRange([extractSource, extractTarget, compare, generate, select, clear, deletes]);
         grid.Columns.Add(new DataGridViewCheckBoxColumn { Name = "Use", HeaderText = "Include", FillWeight = 15 });
         grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Action", ReadOnly = true, FillWeight = 20 });
         grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Type", ReadOnly = true, FillWeight = 35 });
@@ -88,6 +91,8 @@ sealed class MainForm : Form
         split.Panel1.Controls.Add(tabs1); split.Panel2.Controls.Add(tabs2);
         layout.Controls.Add(inputs, 0, 0); layout.Controls.Add(buttons, 0, 1); layout.Controls.Add(grid, 0, 2); layout.Controls.Add(split, 0, 3); layout.Controls.Add(status, 0, 4);
         Controls.Add(layout);
+        extractSource.Click += async (_, _) => await ExportSnapshot(true);
+        extractTarget.Click += async (_, _) => await ExportSnapshot(false);
         compare.Click += async (_, _) => await Capture();
         generate.Click += async (_, _) => await Export();
         select.Click += (_, _) => { foreach (DataGridViewRow row in grid.Rows) row.Cells[0].Value = nodes[row.Index].UpdateAction.ToString() != "Delete"; };
@@ -124,8 +129,34 @@ sealed class MainForm : Form
 
     void Busy(bool busy)
     {
+        extractSource.Enabled = extractTarget.Enabled = !busy;
         compare.Enabled = !busy; generate.Enabled = select.Enabled = clear.Enabled = !busy && result != null;
         grid.Enabled = !busy; deletes.Enabled = !busy; if (connectionInputs != null) connectionInputs.Enabled = !busy;
+    }
+
+    async Task ExportSnapshot(bool isSource)
+    {
+        var connection = isSource ? sourceConnection : targetConnection;
+        if (string.IsNullOrWhiteSpace(connection)) { MessageBox.Show(this, "Configure the " + (isSource ? "Source" : "Target") + " SQL Server connection first.", "PDLM"); return; }
+        var name = new SqlConnectionStringBuilder(connection).InitialCatalog;
+        var safeName = string.Concat(name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+        using var save = new SaveFileDialog { Filter = "DACPAC (*.dacpac)|*.dacpac", DefaultExt = "dacpac", AddExtension = true, OverwritePrompt = true, FileName = safeName + "_" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".dacpac", Title = "Export schema-only DACPAC" };
+        if (Directory.Exists(folder.Text)) save.InitialDirectory = folder.Text;
+        if (save.ShowDialog(this) != DialogResult.OK) return;
+        var destination = save.FileName;
+        var temporary = Path.Combine(Path.GetDirectoryName(destination)!, ".pdlm-" + Guid.NewGuid().ToString("N") + ".dacpac");
+        Busy(true);
+        status.Text = "Extracting schema-only DACPAC from " + name + "...";
+        try {
+            await Task.Run(() => {
+                Snapshot(connection, "", temporary);
+                using (var verified = DacPackage.Load(temporary)) { }
+                File.Move(temporary, destination, true);
+            });
+            status.Text = "DACPAC saved: " + destination;
+            MessageBox.Show(this, "Schema-only DACPAC exported successfully. No database changes executed.\n\n" + destination, "PDLM", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        } catch { status.Text = "DACPAC export failed."; MessageBox.Show(this, "Extraction failed. Check connection, metadata permissions, database dependencies and output folder.", "PDLM", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        finally { try { File.Delete(temporary); } catch { } Busy(false); }
     }
 
     async Task Capture()
