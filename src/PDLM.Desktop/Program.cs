@@ -214,7 +214,7 @@ sealed class MainForm : Form
     {
         var comparison = new SchemaComparison(new SchemaCompareDacpacEndpoint(src), new SchemaCompareDacpacEndpoint(dst))
         {
-            Options = new DacDeployOptions { BlockOnPossibleDataLoss = true, DropObjectsNotInSource = true, DropPermissionsNotInSource = false, DropRoleMembersNotInSource = false, ScriptDatabaseOptions = false, IncludeTransactionalScripts = true }
+            Options = new DacDeployOptions { BlockOnPossibleDataLoss = true, IgnoreColumnOrder = true, AllowTableRecreation = false, DropObjectsNotInSource = true, DropPermissionsNotInSource = false, DropRoleMembersNotInSource = false, ScriptDatabaseOptions = false, IncludeTransactionalScripts = true }
         };
         var r = comparison.Compare();
         if (!r.IsValid) throw new InvalidOperationException("Invalid comparison. Check SQL Server versions and model dependencies.");
@@ -369,13 +369,16 @@ sealed class MainForm : Form
                 var generated = fresh.GenerateScript(database!);
                 if (!generated.Success || string.IsNullOrWhiteSpace(generated.Script) || !string.IsNullOrWhiteSpace(generated.MasterScript))
                     throw new InvalidOperationException("Script generation failed or requires a separate master script. No script exported.");
+                // Defense in depth: reject table rebuild plans even if the engine emits one.
+                if (Regex.IsMatch(generated.Script, @"(?im)^\s*DROP\s+TABLE\s+(?!#)|^\s*CREATE\s+TABLE\s+[^\r\n]*tmp_ms_xx_", RegexOptions.CultureInvariant))
+                    throw new InvalidOperationException("The generated plan drops or rebuilds a table. Export blocked. Review table differences and split the migration into safe steps.");
                 return generated.Script;
             });
             var file = Path.Combine(output!, "Update-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..6] + ".sql");
-            File.WriteAllText(file, script);
+            File.WriteAllText(file, script, new System.Text.UTF8Encoding(true));
             File.WriteAllLines(Path.ChangeExtension(file, ".selection.txt"), nodes.Where((d,i) => chosen[i]).Select(Key));
             status.Text = "Script saved: " + file;
-            MessageBox.Show("SQL exported. No database changes executed.\n" + file);
+            MessageBox.Show("SQLCMD script exported. In SSMS enable Query > SQLCMD Mode. Review and test on a restored database. No database changes executed.\n" + file);
         } catch (Exception ex) { status.Text = "Script generation blocked."; ShowFailure("Generate selected SQL", ex); }
         finally { Busy(false); }
     }
