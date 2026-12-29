@@ -1,6 +1,8 @@
 using Microsoft.SqlServer.Dac;
 using Microsoft.SqlServer.Dac.Compare;
 using Microsoft.Data.SqlClient;
+using System.Collections.Concurrent;
+using System.Text.RegularExpressions;
 
 internal static class Program
 {
@@ -111,7 +113,7 @@ sealed class MainForm : Form
         return r;
     }
 
-    static string Snapshot(string connection, string input, string path)
+    static string Snapshot(string connection, string input, string path, ConcurrentQueue<string>? diagnostics = null)
     {
         if (!string.IsNullOrWhiteSpace(input))
         {
@@ -121,7 +123,9 @@ sealed class MainForm : Form
         }
         var cs = new SqlConnectionStringBuilder(connection);
         if (string.IsNullOrWhiteSpace(cs.InitialCatalog) || string.IsNullOrWhiteSpace(cs.DataSource)) throw new InvalidOperationException("Connection requires server and Initial Catalog.");
-        new DacServices(cs.ConnectionString).Extract(path, cs.InitialCatalog, "PDLM", new Version(1,0,0), extractOptions: new DacExtractOptions { ExtractAllTableData = false });
+        var dac = new DacServices(cs.ConnectionString);
+        dac.Message += (_, e) => diagnostics?.Enqueue(e.Message.ToString());
+        dac.Extract(path, cs.InitialCatalog, "PDLM", new Version(1,0,0), extractOptions: new DacExtractOptions { ExtractAllTableData = false });
         return cs.InitialCatalog;
     }
 
@@ -132,6 +136,32 @@ sealed class MainForm : Form
         extractSource.Enabled = extractTarget.Enabled = !busy;
         compare.Enabled = !busy; generate.Enabled = select.Enabled = clear.Enabled = !busy && result != null;
         grid.Enabled = !busy; deletes.Enabled = !busy; if (connectionInputs != null) connectionInputs.Enabled = !busy;
+    }
+
+    void ShowFailure(string stage, Exception ex, ConcurrentQueue<string>? diagnostics = null)
+    {
+        var detail = "UTC: " + DateTime.UtcNow.ToString("O") + "\nStage: " + stage + "\nDacFx: " + typeof(DacServices).Assembly.GetName().Version + "\n" + ex.ToString() + "\nDacFx messages:\n" + string.Join("\n", diagnostics?.ToArray() ?? []);
+        foreach (var connection in new[] { sourceConnection, targetConnection })
+        {
+            if (string.IsNullOrEmpty(connection)) continue;
+            detail = detail.Replace(connection, "[connection redacted]");
+            try { var pw = new SqlConnectionStringBuilder(connection).Password; if (!string.IsNullOrEmpty(pw)) detail = detail.Replace(pw, "[redacted]"); } catch { }
+        }
+        detail = Regex.Replace(detail, @"(?i)(password|pwd)\s*=\s*[^;\r\n]*", "$1=[redacted]");
+        string path = "";
+        try {
+            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PDLM", "Logs");
+            Directory.CreateDirectory(dir);
+            path = Path.Combine(dir, "Error-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..8] + ".txt");
+            File.WriteAllText(path, detail);
+        } catch { path = ""; }
+        using var dialog = new Form { Text = "PDLM — " + stage, StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(850, 500), MinimumSize = new Size(550, 350) };
+        var body = new TextBox { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Both, WordWrap = false, Text = detail + "\n\nLog: " + path };
+        var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 42 };
+        var copy = new Button { Text = "Copy details", AutoSize = true }; copy.Click += (_, _) => { try { Clipboard.SetText(body.Text); } catch { MessageBox.Show("Clipboard unavailable. Select and copy the text manually."); } };
+        var close = new Button { Text = "Close", DialogResult = DialogResult.OK, AutoSize = true };
+        bar.Controls.AddRange([copy,close]); dialog.Controls.Add(body); dialog.Controls.Add(bar); dialog.AcceptButton = close;
+        dialog.ShowDialog(this);
     }
 
     async Task ExportSnapshot(bool isSource)
@@ -146,22 +176,25 @@ sealed class MainForm : Form
         var destination = save.FileName;
         var temporary = Path.Combine(Path.GetDirectoryName(destination)!, ".pdlm-" + Guid.NewGuid().ToString("N") + ".dacpac");
         Busy(true);
+        var diagnostics = new ConcurrentQueue<string>();
         status.Text = "Extracting schema-only DACPAC from " + name + "...";
         try {
             await Task.Run(() => {
-                Snapshot(connection, "", temporary);
+                Snapshot(connection, "", temporary, diagnostics);
                 using (var verified = DacPackage.Load(temporary)) { }
                 File.Move(temporary, destination, true);
             });
             status.Text = "DACPAC saved: " + destination;
             MessageBox.Show(this, "Schema-only DACPAC exported successfully. No database changes executed.\n\n" + destination, "PDLM", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        } catch { status.Text = "DACPAC export failed."; MessageBox.Show(this, "Extraction failed. Check connection, metadata permissions, database dependencies and output folder.", "PDLM", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        } catch (Exception ex) { status.Text = "DACPAC export failed."; ShowFailure(isSource ? "Source DACPAC export" : "Target DACPAC export", ex, diagnostics); }
         finally { try { File.Delete(temporary); } catch { } Busy(false); }
     }
 
     async Task Capture()
     {
         result = null; grid.Rows.Clear(); nodes = []; before.Clear(); after.Clear(); Busy(true);
+        var stage = "Prepare output folder";
+        var diagnostics = new ConcurrentQueue<string>();
         var a = sourceConnection; var b = targetConnection; var af = sourceFile.Text; var bf = targetFile.Text; var db = targetName.Text.Trim(); var dir = folder.Text;
         try
         {
@@ -170,12 +203,16 @@ sealed class MainForm : Form
             srcPath = Path.Combine(output, "Source.dacpac"); dstPath = Path.Combine(output, "Target.dacpac");
             status.Text = "Extracting and comparing snapshots...";
             var captured = await Task.Run(() => {
-                Snapshot(a, af, srcPath);
-                var actual = Snapshot(b, bf, dstPath);
+                stage = "Source snapshot extraction / import";
+                Snapshot(a, af, srcPath, diagnostics);
+                stage = "Target snapshot extraction / import";
+                var actual = Snapshot(b, bf, dstPath, diagnostics);
                 var name = string.IsNullOrWhiteSpace(actual) ? db : actual;
                 if (string.IsNullOrWhiteSpace(name)) throw new InvalidOperationException("Enter target database name for file mode.");
+                stage = "DACPAC schema comparison";
                 return (name, Compare(srcPath, dstPath));
             });
+            stage = "Display comparison results";
             database = captured.name; result = captured.Item2; nodes = result.Differences.ToArray();
             foreach (var d in nodes)
             {
@@ -184,7 +221,7 @@ sealed class MainForm : Form
             }
             status.Text = $"{nodes.Length} differences. Select desired objects. Snapshots: {output}";
         }
-        catch (Exception ex) { result = null; status.Text = "Comparison failed."; MessageBox.Show(ex is InvalidOperationException ? ex.Message : "Extraction or comparison failed. Verify connection, permissions and model dependencies.", "PDLM"); }
+        catch (Exception ex) { result = null; status.Text = "Failed: " + stage; ShowFailure(stage, ex, diagnostics); }
         finally { Busy(false); }
     }
 
@@ -230,7 +267,7 @@ sealed class MainForm : Form
             File.WriteAllLines(Path.ChangeExtension(file, ".selection.txt"), nodes.Where((d,i) => chosen[i]).Select(Key));
             status.Text = "Script saved: " + file;
             MessageBox.Show("SQL exported. No database changes executed.\n" + file);
-        } catch (Exception ex) { status.Text = "Script generation blocked."; MessageBox.Show(ex is InvalidOperationException ? ex.Message : "DacFx could not generate a valid script.", "PDLM"); }
+        } catch (Exception ex) { status.Text = "Script generation blocked."; ShowFailure("Generate selected SQL", ex); }
         finally { Busy(false); }
     }
 }
