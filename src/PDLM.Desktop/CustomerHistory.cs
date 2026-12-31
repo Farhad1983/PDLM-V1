@@ -55,11 +55,10 @@ sealed class WorkspaceStore
     public static string RestoreConnection(string connection,string secret) { if(string.IsNullOrEmpty(connection)||string.IsNullOrEmpty(secret))return connection; try {var b=new SqlConnectionStringBuilder(connection);if(!b.IntegratedSecurity)b.Password=System.Text.Encoding.UTF8.GetString(System.Security.Cryptography.ProtectedData.Unprotect(Convert.FromBase64String(secret),null,System.Security.Cryptography.DataProtectionScope.CurrentUser));return b.ConnectionString;}catch{return connection;} }
     public void SetSource(string connection,bool remember) { SourceProtectedPassword=remember?ProtectPassword(connection):"";SourceConnection=WithoutPassword(connection); }
     public static void SetCustomer(CustomerProfile c,string connection,bool remember) { c.ProtectedPassword=remember?ProtectPassword(connection):"";c.Connection=WithoutPassword(connection); }
-    public void Archive(ExportRecord record)
+    public static void EnsureComparisonScript(ExportRecord record)
     {
-        var dir=Path.Combine(Root,"Artifacts",record.Id.ToString("N")); Directory.CreateDirectory(dir);
-        string Copy(string input,string name) { if(string.IsNullOrEmpty(input)) return ""; var dest=Path.Combine(dir,name); File.Copy(input,dest); return dest; }
-        record.Source=Copy(record.Source,"Source.dacpac"); record.Target=Copy(record.Target,"Target.dacpac"); record.Script=Copy(record.Script,"Update.sql");
+        if(record.Changes.Count==0 || File.Exists(record.ComparisonScript))return;
+        var dir=Path.Combine(Root,"Artifacts",record.Id.ToString("N"));Directory.CreateDirectory(dir);
         if(record.Changes.Count>0) {
             record.ComparisonScript=Path.Combine(dir,"Comparison.sql");
             using var writer=new StreamWriter(record.ComparisonScript,false,new System.Text.UTF8Encoding(true));
@@ -71,6 +70,14 @@ sealed class WorkspaceStore
                 writer.WriteLine("-- TARGET / BEFORE");Comment(c.Before);writer.WriteLine("-- SOURCE / AFTER");Comment(c.After);writer.WriteLine();
             }
         }
+
+    }
+    public void Archive(ExportRecord record)
+    {
+        var dir=Path.Combine(Root,"Artifacts",record.Id.ToString("N")); Directory.CreateDirectory(dir);
+        string Copy(string input,string name) { if(string.IsNullOrEmpty(input)) return ""; var dest=Path.Combine(dir,name); File.Copy(input,dest); return dest; }
+        record.Source=Copy(record.Source,"Source.dacpac"); record.Target=Copy(record.Target,"Target.dacpac"); record.Script=Copy(record.Script,"Update.sql");
+        EnsureComparisonScript(record);
         record.Events.Add(new(DateTimeOffset.Now,Environment.UserName,record.Status,"Local export recorded"));
         Records.Add(record);
         try { Save(); } catch { Records.Remove(record); throw; }
@@ -111,5 +118,5 @@ sealed class WorkspaceForm : Form
     void ConfigureCustomer(){if(Selected is not {} c)return;using var d=new ConnectionDialog(c.Name,customerSessions.TryGetValue(c.Id,out var session)?session:WorkspaceStore.RestoreConnection(c.Connection,c.ProtectedPassword),c.ProtectedPassword.Length>0);if(d.ShowDialog(this)!=DialogResult.OK)return;customerSessions[c.Id]=d.ConnectionString;WorkspaceStore.SetCustomer(c,d.ConnectionString,d.RememberPassword);store.Save();}
     void OpenTools(CustomerProfile? c){using var d=new MainForm(store,c,sourceSession.Length>0?sourceSession:WorkspaceStore.RestoreConnection(store.SourceConnection,store.SourceProtectedPassword),c!=null&&customerSessions.TryGetValue(c.Id,out var session)?session:c==null?"":WorkspaceStore.RestoreConnection(c.Connection,c.ProtectedPassword));d.ShowDialog(this);sourceSession=d.SourceSession;if(c!=null){if(d.TargetSession.Length>0)customerSessions[c.Id]=d.TargetSession;else customerSessions.Remove(c.Id);}RefreshSource();RefreshHistory();}
     void RefreshHistory(){history.Rows.Clear();foreach(var r in store.Records.Where(r=>r.CustomerId==(Selected?.Id??Guid.Empty)).OrderByDescending(r=>r.Time)){int i=history.Rows.Add(r.Time.ToLocalTime().ToString("g"),r.Kind,r.Database,r.Status,r.Changes.Count(c=>c.Selected),r.Version,r.User);history.Rows[i].Tag=r;}}
-    void OpenHistory(){if(history.CurrentRow?.Tag is not ExportRecord r)return;using var d=new HistoryDetailForm(store,r);d.ShowDialog(this);RefreshHistory();}
+    void OpenHistory(){if(history.CurrentRow?.Tag is not ExportRecord r)return;if(r.Changes.Count>0&&!File.Exists(r.ComparisonScript)){WorkspaceStore.EnsureComparisonScript(r);store.Save();}using var d=new HistoryDetailForm(store,r);d.ShowDialog(this);RefreshHistory();}
 }
