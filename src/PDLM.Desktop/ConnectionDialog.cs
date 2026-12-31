@@ -75,7 +75,8 @@ sealed class ConnectionDialog : Form
             try { var c = new SqlConnectionStringBuilder(existing); server.Text = c.DataSource; db.Text = c.InitialCatalog; auth.SelectedIndex = c.IntegratedSecurity ? 0 : 1; login.Text = c.UserID; password.Text = c.Password; trust.Checked = c.TrustServerCertificate; encryption.SelectedIndex = c.Encrypt.ToString().Equals("Optional",StringComparison.OrdinalIgnoreCase) || c.Encrypt.ToString().Equals("False",StringComparison.OrdinalIgnoreCase) ? 1 : 0; timeout.Value = Math.Clamp(c.ConnectTimeout,3,120); } catch { }
         }
         ToggleAuth();
-        foreach (var control in new Control[] { server, login, password }) control.TextChanged += (_,_) => InvalidateServer();
+        foreach (var control in new Control[] { server, login }) control.TextChanged += (_,_) => InvalidateServer();
+        password.TextChanged += (_,_) => { if(restoring)return; serverVerified=false; ValidateFields(false,false); UpdateButtons(); };
         auth.SelectedIndexChanged += (_,_) => InvalidateServer();
         encryption.SelectedIndexChanged += (_,_) => InvalidateServer();
         trust.CheckedChanged += (_,_) => InvalidateServer();
