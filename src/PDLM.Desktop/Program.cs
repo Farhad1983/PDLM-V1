@@ -151,10 +151,10 @@ sealed class MainForm : Form
             }
             void Connect()
             {
-                using var dialog = new ConnectionDialog(isSource ? "Source" : "Target",isSource ? sourceConnection : targetConnection);
+                using var dialog = new ConnectionDialog(isSource ? "Source" : "Target",isSource ? sourceConnection : targetConnection, isSource ? store.SourceProtectedPassword.Length>0 : customer?.ProtectedPassword.Length>0);
                 if(dialog.ShowDialog(this) != DialogResult.OK) return;
                 if(isSource) { sourceConnection = dialog.ConnectionString; sourceFile.Clear(); } else { targetConnection = dialog.ConnectionString; targetFile.Clear(); }
-                try { if(isSource)store.SourceConnection=WorkspaceStore.WithoutPassword(sourceConnection); else if(customer!=null)customer.Connection=WorkspaceStore.WithoutPassword(targetConnection); store.Save(); } catch(Exception ex) { MessageBox.Show(this,"Connection established but profile could not be saved: "+ex.Message); }
+                try { if(isSource)store.SetSource(sourceConnection,dialog.RememberPassword); else if(customer!=null)WorkspaceStore.SetCustomer(customer,targetConnection,dialog.RememberPassword); store.Save(); } catch(Exception ex) { MessageBox.Show(this,"Connection established but profile could not be saved: "+ex.Message); }
                 fileMode = false; UpdateCard();
             }
             void Import()
@@ -207,6 +207,7 @@ sealed class MainForm : Form
         grid.CellFormatting += (_,e) => { if(e.RowIndex>=0 && e.ColumnIndex==1) { var a=Convert.ToString(e.Value); e.Value=a=="Add"?"Source only":a=="Delete"?"Target only":"Changed"; e.CellStyle.BackColor=C(a=="Add"?"#eaf1ff":a=="Delete"?"#eee8f8":"#fff2d6"); e.CellStyle.ForeColor=C(a=="Add"?"#1949c6":a=="Delete"?"#63428a":"#946000"); e.FormattingApplied=true; } };
         grid.CurrentCellDirtyStateChanged += (_,_) => { if(grid.IsCurrentCellDirty) grid.CommitEdit(DataGridViewDataErrorContexts.Commit); };
         grid.SelectionChanged += (_,_) => Preview();
+        grid.CellDoubleClick += (_,e)=>{if(!operationBusy && e.RowIndex>=0 && result!=null){var d=nodes[e.RowIndex];var obj=d.SourceObject??d.TargetObject;var c=new ChangeRecord(obj?.Name.ToString()??"",obj?.ObjectType.Name??"",d.UpdateAction.ToString(),grid.Rows[e.RowIndex].Cells[0].Value is true,d.UpdateAction.ToString()=="Add"?"":result.GetDiffEntryTargetScript(d)??"",d.UpdateAction.ToString()=="Delete"?"":result.GetDiffEntrySourceScript(d)??"");using var detail=new ChangeDetailWindow(c);detail.ShowDialog(this);}};
         search.TextChanged += (_,_) => ApplyFilter(); filter.SelectedIndexChanged += (_,_) => ApplyFilter();
         var split = new SplitContainer { Dock=DockStyle.Fill, Orientation=Orientation.Horizontal };
         split.Panel1.Controls.Add(grid);
