@@ -461,11 +461,21 @@ sealed class MainForm : Form
                 if(plan.ShowDialog(this)!=DialogResult.Yes){var cancelled=NewRecord("SQL generation","Cancelled",database??"");cancelled.Changes=CaptureChanges();Archive(cancelled);status.Text="SQL export cancelled.";return;}
             }
             var file = Path.Combine(output!, "Update-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..6] + ".sql");
-            File.WriteAllText(file, script, new System.Text.UTF8Encoding(true));
+            // Keep the DacFx SQLCMD semantics intact; add an early guard before any generated DDL.
+            var header = "-- PDLM v" + AppVersion + " | SQLCMD deployment script\r\n" +
+                "-- SSMS: Query > SQLCMD Mode. Run the entire script in a NEW query window.\r\n" +
+                "-- Verify the destination server and database; test against a restored backup first.\r\n" +
+                "-- Do not remove SQLCMD directives or execute individual batches.\r\n" +
+                ":setvar PDLM_SQLCMD_ENABLED \"YES\"\r\nGO\r\n" +
+                ":on error exit\r\nGO\r\n" +
+                "IF N'$(PDLM_SQLCMD_ENABLED)' <> N'YES'\r\nBEGIN\r\n" +
+                "    RAISERROR(N'PDLM: SQLCMD Mode is required. Stop and open a new SQLCMD query.', 16, 1);\r\n" +
+                "    SET NOEXEC ON;\r\nEND;\r\nGO\r\n\r\n";
+            File.WriteAllText(file, header + script, new System.Text.UTF8Encoding(true));
             File.WriteAllLines(Path.ChangeExtension(file, ".selection.txt"), nodes.Where((d,i) => chosen[i]).Select(Key));
             var entry=NewRecord("SQL export","Generated",database??"");entry.Source=srcPath!;entry.Target=dstPath!;entry.Script=file;entry.Changes=CaptureChanges();if(rebuildApproved)entry.Events.Add(new(DateTimeOffset.Now,Environment.UserName,"Rebuild approved","User approved table recreation for script generation only."));Archive(entry);
             status.Text = "Script saved: " + file;
-            MessageBox.Show("SQLCMD script exported. In SSMS enable Query > SQLCMD Mode. Review and test on a restored database. No database changes executed.\n" + file);
+            MessageBox.Show(this,"SQLCMD script exported.\n\nIMPORTANT: Open a NEW SSMS query, enable Query > SQLCMD Mode, verify the destination server and database, and execute the complete file only after testing on a restored backup.\n\nNo database changes executed by PDLM.\n"+file,"SQLCMD mode required",MessageBoxButtons.OK,MessageBoxIcon.Warning);
         } catch (Exception ex) { var failed=NewRecord("SQL generation","Failed",database??"");failed.Changes=CaptureChanges();Archive(failed); status.Text = "Script generation blocked."; ShowFailure("Generate selected SQL", ex); }
         finally { Busy(false); }
     }
