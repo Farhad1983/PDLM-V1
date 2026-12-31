@@ -16,7 +16,7 @@ Run dist/PDLM.exe. The publish configuration is self-contained, folder-based (Pu
 5. Review before/after definitions and tick the desired object-level changes. No change is selected initially. Delete selection requires explicit opt-in.
 6. Export selected SQL. Dependency conflicts block export. Each comparison creates a timestamped folder containing both DACPAC files; each export adds the SQL and selection manifest.
 
-The connection dialog remembers recent server/database settings under %LOCALAPPDATA%/PDLM/connections.json. Passwords and login names are not persisted; the active connection string is held in memory only.
+The connection dialog remembers recent server/database settings under %LOCALAPPDATA%/PDLM/connections.json. Passwords are not persisted. Saved profiles include login name, server, database, authentication, encryption, certificate trust, timeout, friendly name and last successful connection timestamp.
 
 Example (Windows authentication): `Server=localhost;Initial Catalog=PetroERP;Integrated Security=True;Encrypt=True;TrustServerCertificate=False`.
 For SQL authentication, provide User ID and Password in the connection string locally. Connection strings are not saved by this application. Use a valid TLS certificate and least-privilege metadata access.
@@ -37,3 +37,6 @@ Engine: Microsoft.SqlServer.DacFx 162.2.111 (pinned for initial validation).
 - Choose the output path and filename in the Save dialog. The default name includes database name and timestamp. The package is opened for validation before moving it to the destination.
 - On a customer's offline machine, select the received file as Source DACPAC, connect to the local target database, then Extract + Compare and Export selected SQL. Two existing DACPACs also work offline, with the destination database name supplied explicitly.
 - The published application and dependencies must already be installed/copied locally. Internet is not required for local extraction or comparison. Use trusted encrypted transfer for sensitive schema definitions. No email is sent by PDLM.
+
+## Connection profiles
+Choose Saved profiles in either connection dialog to restore previous settings. Enable Save connection profile and optionally enter a friendly name. Profiles are saved after successful database connection and sorted by last use. Multiple databases and logins on a server are supported. Delete selected profile removes it locally. Passwords must be entered again for SQL authentication. Profiles are stored locally in %LOCALAPPDATA%/PDLM/connections.json; no central service is required.
