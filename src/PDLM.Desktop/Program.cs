@@ -217,7 +217,7 @@ sealed class MainForm : Form
             Options = new DacDeployOptions { BlockOnPossibleDataLoss = true, IgnoreColumnOrder = true, AllowTableRecreation = false, DropObjectsNotInSource = true, DropPermissionsNotInSource = false, DropRoleMembersNotInSource = false, ScriptDatabaseOptions = false, IncludeTransactionalScripts = true }
         };
         var r = comparison.Compare();
-        if (!r.IsValid) throw new InvalidOperationException("Invalid comparison. Check SQL Server versions and model dependencies.");
+        if (!r.IsValid) throw new InvalidOperationException("Invalid comparison.\n" + string.Join("\n", r.GetErrors().Select(e => e.ToString())));
         return r;
     }
 
@@ -367,8 +367,32 @@ sealed class MainForm : Form
                 }
                 if (list.Where((d,i) => d.Included != chosen[i]).Any()) throw new InvalidOperationException("Selected changes conflict with dependencies. Adjust selection; no script was saved.");
                 var generated = fresh.GenerateScript(database!);
-                if (!generated.Success || string.IsNullOrWhiteSpace(generated.Script) || !string.IsNullOrWhiteSpace(generated.MasterScript))
-                    throw new InvalidOperationException("Script generation failed or requires a separate master script. No script exported.");
+                var details = new System.Text.StringBuilder();
+                details.AppendLine("Success: " + generated.Success);
+                details.AppendLine("Database script length: " + (generated.Script?.Length ?? 0));
+                details.AppendLine("Master script length: " + (generated.MasterScript?.Length ?? 0));
+                details.AppendLine("AllowTableRecreation=False; BlockOnPossibleDataLoss=True");
+                foreach (var error in fresh.GetErrors()) details.AppendLine(error.ToString());
+                // Result diagnostics vary between DacFx versions. Read public diagnostic members only.
+                foreach (var name in new[] { "Errors", "Messages", "Warnings", "Diagnostics", "ErrorMessage", "Exception", "GetErrors", "GetMessages" })
+                {
+                    try {
+                        var t = generated.GetType();
+                        var value = t.GetProperty(name)?.GetValue(generated) ??
+                            t.GetMethod(name, Type.EmptyTypes)?.Invoke(generated, null);
+                        if (value is System.Collections.IEnumerable items && value is not string)
+                            foreach (var item in items) details.AppendLine(name + ": " + item);
+                        else if (value != null) details.AppendLine(name + ": " + value);
+                    } catch { /* Optional diagnostic member unavailable. */ }
+                }
+                details.AppendLine("Selected changes:");
+                foreach (var d in list.Where((d,i) => chosen[i])) details.AppendLine(Key(d));
+                if (!generated.Success)
+                    throw new InvalidOperationException("DacFx failed to generate SQL. A required table rebuild or model validation error may be blocking the plan.\n" + details);
+                if (string.IsNullOrWhiteSpace(generated.Script))
+                    throw new InvalidOperationException("DacFx returned no database script.\n" + details);
+                if (!string.IsNullOrWhiteSpace(generated.MasterScript))
+                    throw new InvalidOperationException("DacFx returned a separate master script. Server-level operations require review and are not exported automatically.\n" + details);
                 // Defense in depth: reject table rebuild plans even if the engine emits one.
                 if (Regex.IsMatch(generated.Script, @"(?im)^\s*DROP\s+TABLE\s+(?!#)|^\s*CREATE\s+TABLE\s+[^\r\n]*tmp_ms_xx_", RegexOptions.CultureInvariant))
                     throw new InvalidOperationException("The generated plan drops or rebuilds a table. Export blocked. Review table differences and split the migration into safe steps.");
