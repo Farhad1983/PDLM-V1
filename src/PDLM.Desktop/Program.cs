@@ -15,6 +15,7 @@ internal static class Program
 
 sealed class MainForm : Form
 {
+    static string AppVersion => Application.ProductVersion;
     readonly TextBox source = new() { Dock = DockStyle.Fill, ReadOnly = true };
     readonly TextBox target = new() { Dock = DockStyle.Fill, ReadOnly = true };
     readonly TextBox sourceFile = new() { Dock = DockStyle.Fill };
@@ -82,7 +83,7 @@ sealed class MainForm : Form
     }
     public MainForm()
     {
-        Text = "PDLM V1 | DB Compare"; ClientSize = new Size(1208, 782);
+        Text = "PDLM v" + AppVersion + " | DB Compare"; ClientSize = new Size(1208, 782);
         MinimumSize = new Size(1000, 700); StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Dpi; Font = new Font("Segoe UI", 9);
         BackColor = C("#f5f7fb"); ForeColor = C("#162540");
@@ -90,7 +91,7 @@ sealed class MainForm : Form
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         foreach (var h in new[] {42,76,166,45,34,48,42}) layout.RowStyles.Add(new RowStyle(SizeType.Absolute,h));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-        var title = new Label { Text = "PDLM  |  DB Compare", Dock = DockStyle.Fill, BackColor = C("#111d35"), ForeColor = Color.White, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(12,0,0,0), Font = new Font("Segoe UI",11,FontStyle.Bold), Margin = new Padding(0) };
+        var title = new Label { Text = "PDLM v" + AppVersion + "  |  DB Compare", Dock = DockStyle.Fill, BackColor = C("#111d35"), ForeColor = Color.White, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(12,0,0,0), Font = new Font("Segoe UI",11,FontStyle.Bold), Margin = new Padding(0) };
         layout.Controls.Add(title,0,0);
         var intro = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2 };
         intro.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100)); intro.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,230));
@@ -248,7 +249,7 @@ sealed class MainForm : Form
 
     void ShowFailure(string stage, Exception ex, ConcurrentQueue<string>? diagnostics = null)
     {
-        var detail = "UTC: " + DateTime.UtcNow.ToString("O") + "\nStage: " + stage + "\nDacFx: " + typeof(DacServices).Assembly.GetName().Version + "\n" + ex.ToString() + "\nDacFx messages:\n" + string.Join("\n", diagnostics?.ToArray() ?? []);
+        var detail = "PDLM Version: " + AppVersion + "\nUTC: " + DateTime.UtcNow.ToString("O") + "\nStage: " + stage + "\nDacFx: " + typeof(DacServices).Assembly.GetName().Version + "\n" + ex.ToString() + "\nDacFx messages:\n" + string.Join("\n", diagnostics?.ToArray() ?? []);
         foreach (var connection in new[] { sourceConnection, targetConnection })
         {
             if (string.IsNullOrEmpty(connection)) continue;
