@@ -18,6 +18,8 @@ sealed class ConnectionDialog : Form
     readonly Button removeProfile = new() { Text = "Delete selected profile", AutoSize = true };
     bool restoring;
     bool running;
+    readonly CheckBox rememberPassword = new() { Text = "Remember password securely (this Windows account only)", AutoSize = true };
+    public bool RememberPassword => rememberPassword.Checked && auth.SelectedIndex == 1;
     readonly NumericUpDown timeout = new() { Minimum = 3, Maximum = 120, Value = 15, Dock = DockStyle.Fill };
     readonly Button test = new() { Text = "Test && Load Databases", AutoSize = true };
     readonly Button connect = new() { Text = "Connect", AutoSize = true };
@@ -34,7 +36,7 @@ sealed class ConnectionDialog : Form
     List<Profile> history = [];
     public string ConnectionString { get; private set; } = "";
 
-    public ConnectionDialog(string title, string existing)
+    public ConnectionDialog(string title, string existing, bool passwordSaved = false)
     {
         Text = title + " — Connect to SQL Server";
         StartPosition = FormStartPosition.CenterParent;
@@ -42,10 +44,10 @@ sealed class ConnectionDialog : Form
         AutoScaleMode = AutoScaleMode.Dpi;
         FormBorderStyle = FormBorderStyle.Sizable; MaximizeBox = false; MinimizeBox = false;
         Font = new Font("Segoe UI", 10);
-        ClientSize = new Size(760, 520);
-        MinimumSize = SizeFromClientSize(new Size(640, 520));
-        var root = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, AutoScroll = true, ColumnCount = 1, RowCount = 7, Padding = new Padding(12), GrowStyle = TableLayoutPanelGrowStyle.FixedSize };
-        for (int i = 0; i < 7; i++) root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        ClientSize = new Size(760, 560);
+        MinimumSize = SizeFromClientSize(new Size(640, 560));
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, AutoScroll = true, ColumnCount = 1, RowCount = 8, Padding = new Padding(12), GrowStyle = TableLayoutPanelGrowStyle.FixedSize };
+        for (int i = 0; i < 8; i++) root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         errors.ContainerControl = this;
         root.Controls.Add(new Label { Text = "Connect to Database Engine", Font = new Font("Segoe UI", 16, FontStyle.Bold), AutoSize = true, Dock = DockStyle.Fill }, 0, 0);
@@ -58,7 +60,7 @@ sealed class ConnectionDialog : Form
         Row("Saved profiles", profiles); Row("Profile name", profileName); Row("Server name", server); Row("Authentication",auth); Row("Login",login); Row("Password",password); Row("Database",db); Row("Encryption",encryption); Row("Connection timeout",timeout);
         root.RowStyles[1] = new RowStyle(SizeType.Absolute, 296);
         root.Controls.Add(fields,0,1); root.Controls.Add(trust,0,2); root.Controls.Add(remember,0,3);
-        var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true }; buttons.Controls.AddRange([test,connect,cancel]); root.Controls.Add(removeProfile,0,4); root.Controls.Add(buttons,0,5); root.Controls.Add(status,0,6);
+        var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true }; buttons.Controls.AddRange([test,connect,cancel]); root.Controls.Add(rememberPassword,0,4); root.Controls.Add(removeProfile,0,5); root.Controls.Add(buttons,0,6); root.Controls.Add(status,0,7);
         Controls.Add(root); CancelButton = cancel;
         auth.SelectedIndexChanged += (_,_) => ToggleAuth();
         try { if(File.Exists(HistoryPath)) history = JsonSerializer.Deserialize<List<Profile>>(File.ReadAllText(HistoryPath)) ?? []; } catch { status.Text = "Could not read saved profiles."; }
@@ -74,6 +76,7 @@ sealed class ConnectionDialog : Form
         if (!string.IsNullOrWhiteSpace(existing)) {
             try { var c = new SqlConnectionStringBuilder(existing); server.Text = c.DataSource; db.Text = c.InitialCatalog; auth.SelectedIndex = c.IntegratedSecurity ? 0 : 1; login.Text = c.UserID; password.Text = c.Password; trust.Checked = c.TrustServerCertificate; encryption.SelectedIndex = c.Encrypt.ToString().Equals("Optional",StringComparison.OrdinalIgnoreCase) || c.Encrypt.ToString().Equals("False",StringComparison.OrdinalIgnoreCase) ? 1 : 0; timeout.Value = Math.Clamp(c.ConnectTimeout,3,120); } catch { }
         }
+        rememberPassword.Checked = passwordSaved;
         ToggleAuth();
         foreach (var control in new Control[] { server, login }) control.TextChanged += (_,_) => InvalidateServer();
         password.TextChanged += (_,_) => { if(restoring)return; serverVerified=false; ValidateFields(false,false); UpdateButtons(); };
@@ -108,14 +111,14 @@ sealed class ConnectionDialog : Form
         restoring=true;
         try {
             server.Text=p.Server; auth.SelectedIndex=p.Windows?0:1; login.Text=p.Windows?"":p.Login??"";
-            password.Clear(); encryption.SelectedIndex=p.Encrypt?0:1; trust.Checked=p.Trust;
+            password.Clear(); rememberPassword.Checked=false; encryption.SelectedIndex=p.Encrypt?0:1; trust.Checked=p.Trust;
             timeout.Value=Math.Clamp(p.Timeout,3,120); profileName.Text=p.Name??""; db.Items.Clear(); db.Text=p.Database;
             remember.Checked=true;
             serverVerified=false; status.Text="Profile loaded. Enter password if required, then connect or reload databases.";
         } finally { restoring=false; ToggleAuth(); ValidateFields(false,false); UpdateButtons(); }
     }
     protected override void Dispose(bool disposing) { if(disposing) errors.Dispose(); base.Dispose(disposing); }
-    void ToggleAuth() { login.Enabled = password.Enabled = auth.SelectedIndex == 1; }
+    void ToggleAuth() { login.Enabled = password.Enabled = auth.SelectedIndex == 1; rememberPassword.Enabled = auth.SelectedIndex == 1 && !running; if(auth.SelectedIndex==0)rememberPassword.Checked=false; }
     void InvalidateServer()
     {
         if(restoring) return;
@@ -175,7 +178,7 @@ sealed class ConnectionDialog : Form
     async Task Run(bool list, bool accept)
     {
         if (!ValidateFields(list, true)) { status.Text = "Correct the highlighted connection fields."; return; }
-        running=true; removeProfile.Enabled=false;
+        running=true; removeProfile.Enabled=rememberPassword.Enabled=false;
         if (list) { serverVerified = false; db.Items.Clear(); }
         fields.Enabled = trust.Enabled = remember.Enabled = test.Enabled = connect.Enabled = cancel.Enabled = false;
         ControlBox = false;
