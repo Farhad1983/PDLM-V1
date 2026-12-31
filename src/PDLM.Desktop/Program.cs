@@ -220,18 +220,18 @@ sealed class MainForm : Form
         Shown += (_,_) => { if(split.Height>150) split.SplitterDistance=Math.Max(70,split.Height*2/3); if(sql.Width>100) sql.SplitterDistance=sql.Width/2; };
         extractSource.Click += async (_,_) => await ExportSnapshot(true); extractTarget.Click += async (_,_) => await ExportSnapshot(false);
         compare.Click += async (_,_) => await CaptureAndCompareAsync(); generate.Click += async (_,_) => await Export();
-        select.Click += (_,_) => { foreach(DataGridViewRow row in grid.Rows) row.Cells[0].Value=nodes[row.Index].UpdateAction.ToString()!="Delete"; };
+        select.Click += (_,_) => { foreach(DataGridViewRow row in grid.Rows) row.Cells[0].Value=nodes[row.Index].UpdateAction.ToString()!="Delete" && !InfrastructureChange(nodes[row.Index]); };
         clear.Click += (_,_) => { foreach(DataGridViewRow row in grid.Rows) row.Cells[0].Value=false; };
         deletes.CheckedChanged += (_,_) => { if(!deletes.Checked) foreach(DataGridViewRow row in grid.Rows) if(nodes[row.Index].UpdateAction.ToString()=="Delete") row.Cells[0].Value=false; };
         grid.CellBeginEdit += (_,e) => { if(e.RowIndex>=0 && e.ColumnIndex==0 && !deletes.Checked && nodes[e.RowIndex].UpdateAction.ToString()=="Delete") e.Cancel=true; };
         UpdateSummary(); RefreshReady();
     }
 
-    static SchemaComparisonResult Compare(string src, string dst)
+    static SchemaComparisonResult Compare(string src, string dst, bool allowRebuild = false)
     {
         var comparison = new SchemaComparison(new SchemaCompareDacpacEndpoint(src), new SchemaCompareDacpacEndpoint(dst))
         {
-            Options = new DacDeployOptions { BlockOnPossibleDataLoss = true, IgnoreColumnOrder = true, AllowTableRecreation = false, DropObjectsNotInSource = true, DropPermissionsNotInSource = false, DropRoleMembersNotInSource = false, ScriptDatabaseOptions = false, IncludeTransactionalScripts = true }
+            Options = new DacDeployOptions { BlockOnPossibleDataLoss = true, IgnoreColumnOrder = true, AllowTableRecreation = allowRebuild, DropObjectsNotInSource = true, DropPermissionsNotInSource = false, DropRoleMembersNotInSource = false, ScriptDatabaseOptions = false, IncludeTransactionalScripts = true }
         };
         var r = comparison.Compare();
         if (!r.IsValid) throw new InvalidOperationException("Invalid comparison.\n" + string.Join("\n", r.GetErrors().Select(e => e.ToString())));
@@ -374,18 +374,29 @@ sealed class MainForm : Form
         } catch { before.Text = "Definition preview unavailable."; }
     }
 
+    sealed class TableRebuildRequiredException(string message) : Exception(message) { }
+    static bool InfrastructureChange(SchemaDifference d)
+    {
+        var obj=d.SourceObject??d.TargetObject;
+        var type=obj?.ObjectType.Name??"";
+        var name=obj?.Name.ToString()??"";
+        return type is "Login" or "User" or "Role" or "DatabaseRole" or "ServerRole" or "Permission" or "RoleMembership" || name.Contains("[SqlMcpAudit]",StringComparison.OrdinalIgnoreCase) || name.Contains("SqlMcpDataWriter_db_mcp",StringComparison.OrdinalIgnoreCase);
+    }
     async Task Export()
     {
         grid.EndEdit();
         var chosen = grid.Rows.Cast<DataGridViewRow>().Select(r => r.Cells[0].Value is true).ToArray();
         if (!chosen.Any(x => x)) { MessageBox.Show("Select at least one change."); return; }
         if (!deletes.Checked && nodes.Where((d,i) => chosen[i] && d.UpdateAction.ToString() == "Delete").Any()) { MessageBox.Show("Delete selection is disabled."); return; }
+        if(nodes.Where((d,i)=>chosen[i] && InfrastructureChange(d)).Any()) {
+            MessageBox.Show(this,"Security or SQL MCP infrastructure changes are selected. Exclude them before generating a customer script.","Protected objects"); return;
+        }
         if (MessageBox.Show("Generate script only. Review all operations and test on a restored database before execution. Continue?", "Confirm", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
         Busy(true);
         try {
             status.Text = "Generating dependency-aware script...";
-            var script = await Task.Run(() => {
-                var fresh = Compare(srcPath!, dstPath!);
+            string BuildPlan(bool allowRebuild) {
+                var fresh = Compare(srcPath!, dstPath!, allowRebuild);
                 var list = fresh.Differences.ToArray();
                 if (list.Length != nodes.Length || list.Where((d,i) => Key(d) != Key(nodes[i])).Any()) throw new InvalidOperationException("Comparison changed; compare again.");
                 for (int pass = 0; pass < list.Length + 1; pass++) {
@@ -400,7 +411,7 @@ sealed class MainForm : Form
                 details.AppendLine("Success: " + generated.Success);
                 details.AppendLine("Database script length: " + (generated.Script?.Length ?? 0));
                 details.AppendLine("Master script length: " + (generated.MasterScript?.Length ?? 0));
-                details.AppendLine("AllowTableRecreation=False; BlockOnPossibleDataLoss=True");
+                details.AppendLine("AllowTableRecreation="+allowRebuild+"; BlockOnPossibleDataLoss=True");
                 foreach (var error in fresh.GetErrors()) details.AppendLine(error.ToString());
                 // Result diagnostics vary between DacFx versions. Read public diagnostic members only.
                 foreach (var name in new[] { "Errors", "Messages", "Warnings", "Diagnostics", "ErrorMessage", "Exception", "GetErrors", "GetMessages" })
@@ -416,21 +427,42 @@ sealed class MainForm : Form
                 }
                 details.AppendLine("Selected changes:");
                 foreach (var d in list.Where((d,i) => chosen[i])) details.AppendLine(Key(d));
+                if (!generated.Success && !allowRebuild && details.ToString().Contains("SQL74503",StringComparison.OrdinalIgnoreCase))
+                    throw new TableRebuildRequiredException(details.ToString());
                 if (!generated.Success)
                     throw new InvalidOperationException("DacFx failed to generate SQL. A required table rebuild or model validation error may be blocking the plan.\n" + details);
                 if (string.IsNullOrWhiteSpace(generated.Script))
                     throw new InvalidOperationException("DacFx returned no database script.\n" + details);
                 if (!string.IsNullOrWhiteSpace(generated.MasterScript))
                     throw new InvalidOperationException("DacFx returned a separate master script. Server-level operations require review and are not exported automatically.\n" + details);
-                // Defense in depth: reject table rebuild plans even if the engine emits one.
-                if (Regex.IsMatch(generated.Script, @"(?im)^\s*DROP\s+TABLE\s+(?!#)|^\s*CREATE\s+TABLE\s+[^\r\n]*tmp_ms_xx_", RegexOptions.CultureInvariant))
-                    throw new InvalidOperationException("The generated plan drops or rebuilds a table. Export blocked. Review table differences and split the migration into safe steps.");
+                if (!allowRebuild && Regex.IsMatch(generated.Script, @"(?im)^\s*DROP\s+TABLE\s+(?!#)|^\s*CREATE\s+TABLE\s+[^\r\n]*tmp_ms_xx_", RegexOptions.CultureInvariant))
+                    throw new InvalidOperationException("The generated plan drops or rebuilds a table. Export blocked.");
                 return generated.Script;
-            });
+            }
+            string script;
+            bool rebuildApproved=false;
+            try { script=await Task.Run(()=>BuildPlan(false)); }
+            catch(TableRebuildRequiredException ex) {
+                using var review=new Form { Text="Review required table recreation", ClientSize=new Size(850,550), StartPosition=FormStartPosition.CenterParent };
+                var detailsBox=new TextBox { Dock=DockStyle.Fill, Multiline=true, ReadOnly=true, ScrollBars=ScrollBars.Both, Text=ex.Message };
+                var approve=new Button { Text="Approve rebuild — generate SQL only", AutoSize=true, DialogResult=DialogResult.Yes };
+                var cancel=new Button { Text="Cancel", AutoSize=true, DialogResult=DialogResult.Cancel };
+                var controls=new FlowLayoutPanel { Dock=DockStyle.Bottom, Height=48 }; controls.Controls.AddRange([approve,cancel]);
+                review.Controls.Add(detailsBox);review.Controls.Add(controls);review.CancelButton=cancel;
+                if(review.ShowDialog(this)!=DialogResult.Yes) { var cancelled=NewRecord("SQL generation","Cancelled",database??"");cancelled.Changes=CaptureChanges();Archive(cancelled);status.Text="Table recreation not approved.";return; }
+                rebuildApproved=true;
+                script=await Task.Run(()=>BuildPlan(true));
+                using var plan=new Form { Text="Review generated SQL — table recreation approved", ClientSize=new Size(950,650), StartPosition=FormStartPosition.CenterParent };
+                var body=new TextBox { Dock=DockStyle.Fill, Multiline=true, ReadOnly=true, ScrollBars=ScrollBars.Both, WordWrap=false, Text=script };
+                var panel=new FlowLayoutPanel { Dock=DockStyle.Bottom, Height=48 };
+                panel.Controls.AddRange([new Button{Text="Save SQL (not execute)",AutoSize=true,DialogResult=DialogResult.Yes},new Button{Text="Cancel",AutoSize=true,DialogResult=DialogResult.Cancel}]);
+                plan.Controls.Add(body);plan.Controls.Add(panel);
+                if(plan.ShowDialog(this)!=DialogResult.Yes){var cancelled=NewRecord("SQL generation","Cancelled",database??"");cancelled.Changes=CaptureChanges();Archive(cancelled);status.Text="SQL export cancelled.";return;}
+            }
             var file = Path.Combine(output!, "Update-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..6] + ".sql");
             File.WriteAllText(file, script, new System.Text.UTF8Encoding(true));
             File.WriteAllLines(Path.ChangeExtension(file, ".selection.txt"), nodes.Where((d,i) => chosen[i]).Select(Key));
-            var entry=NewRecord("SQL export","Generated",database??"");entry.Source=srcPath!;entry.Target=dstPath!;entry.Script=file;entry.Changes=CaptureChanges();Archive(entry);
+            var entry=NewRecord("SQL export","Generated",database??"");entry.Source=srcPath!;entry.Target=dstPath!;entry.Script=file;entry.Changes=CaptureChanges();if(rebuildApproved)entry.Events.Add(new(DateTimeOffset.Now,Environment.UserName,"Rebuild approved","User approved table recreation for script generation only."));Archive(entry);
             status.Text = "Script saved: " + file;
             MessageBox.Show("SQLCMD script exported. In SSMS enable Query > SQLCMD Mode. Review and test on a restored database. No database changes executed.\n" + file);
         } catch (Exception ex) { var failed=NewRecord("SQL generation","Failed",database??"");failed.Changes=CaptureChanges();Archive(failed); status.Text = "Script generation blocked."; ShowFailure("Generate selected SQL", ex); }
