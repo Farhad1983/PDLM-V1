@@ -77,12 +77,12 @@ sealed class WorkspaceForm : Form
         root.Controls.Add(new Label{Text="PDLM  |  Product & customer releases",Dock=DockStyle.Fill,BackColor=Color.FromArgb(17,29,53),ForeColor=Color.White,Font=new Font("Segoe UI",18,FontStyle.Bold)},0,0);
         var top=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=true}; product.Text=store.Product;
         top.Controls.AddRange([new Label{Text="Product",AutoSize=true},product,Button("Save product",()=>{store.Product=product.Text.Trim();store.Save();}),sourceLabel,Button("Configure source",ConfigureSource),Button("Standalone tools",()=>OpenTools(null))]); root.Controls.Add(top,0,1);
-        var bar=new FlowLayoutPanel{Dock=DockStyle.Fill}; bar.Controls.AddRange([Button("Add customer",AddCustomer),Button("Configure customer",ConfigureCustomer),Button("Compare / export",()=>{if(Selected is {} c) OpenTools(c);}),Button("Open history details",OpenHistory)]); root.Controls.Add(bar,0,2);
+        var bar=new FlowLayoutPanel{Dock=DockStyle.Fill}; bar.Controls.AddRange([Button("Add customer",AddCustomer),Button("Configure customer",ConfigureCustomer),Button("Compare / export",()=>{if(Selected is {} c) OpenTools(c);}),Button("Open history details",OpenHistory),Button("Standalone history",()=>{customers.ClearSelected();RefreshHistory();})]); root.Controls.Add(bar,0,2);
         root.Controls.Add(customers,0,3); root.Controls.Add(history,0,4); Controls.Add(root);
         foreach(var label in new[]{"Date / time","Operation","Database","Status","Selected","Version","User"}) history.Columns.Add(label,label);
         customers.SelectedIndexChanged+=(_,_)=>RefreshHistory(); history.CellDoubleClick+=(_,e)=>{if(e.RowIndex>=0)OpenHistory();};
         RefreshCustomers(); RefreshSource();
-        FormClosing+=(_,e)=>{try {store.Records.Add(new ExportRecord{CustomerId=Selected?.Id??Guid.Empty,Product=store.Product,Kind="Application exit",Status="Closed"});store.Save();}catch(Exception ex){MessageBox.Show(this,"Could not save exit history: "+ex.Message);e.Cancel=true;}};
+        FormClosing+=(_,e)=>{var entry=new ExportRecord{CustomerId=Selected?.Id??Guid.Empty,Product=store.Product,Kind="Application exit",Status="Closed"};try {store.Records.Add(entry);store.Save();}catch(Exception ex){store.Records.Remove(entry);MessageBox.Show(this,"Could not save exit history: "+ex.Message);e.Cancel=true;}};
     }
     Button Button(string label,Action action){var b=new Button{Text=label,AutoSize=true,Height=34};b.Click+=(_,_)=>{try{action();}catch(Exception ex){MessageBox.Show(this,ex.Message,"PDLM");}};return b;}
     void RefreshSource(){var b=new SqlConnectionStringBuilder(store.SourceConnection);sourceLabel.Text="Source: "+(b.DataSource.Length==0?"Not configured":b.DataSource+" / "+b.InitialCatalog);}
