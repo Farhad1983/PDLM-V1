@@ -9,13 +9,19 @@ internal static class Program
     [STAThread] static void Main()
     {
         ApplicationConfiguration.Initialize();
-        Application.Run(new MainForm());
+        try { Application.Run(new WorkspaceForm()); } catch(Exception ex) { MessageBox.Show("PDLM v"+Application.ProductVersion+" — "+ex.Message); }
     }
 }
 
 sealed class MainForm : Form
 {
     static string AppVersion => Application.ProductVersion;
+    readonly WorkspaceStore store;
+    readonly CustomerProfile? customer;
+    bool operationBusy;
+    ExportRecord NewRecord(string kind,string state,string dbName) => new() { CustomerId=customer?.Id??Guid.Empty,Product=store.Product,Kind=kind,Status=state,Database=dbName };
+    List<ChangeRecord> CaptureChanges() => nodes.Select((d,i)=> { string old="",next=""; try { if(d.UpdateAction.ToString()!="Add") old=result!.GetDiffEntryTargetScript(d)??""; if(d.UpdateAction.ToString()!="Delete") next=result!.GetDiffEntrySourceScript(d)??""; } catch { old="Definition unavailable"; next="Definition unavailable"; } var obj=d.SourceObject??d.TargetObject; return new ChangeRecord(obj?.Name.ToString()??"(model property)",obj?.ObjectType.Name??"Property",d.UpdateAction.ToString(),grid.Rows[i].Cells[0].Value is true,old,next); }).ToList();
+    void Archive(ExportRecord entry) { try { store.Archive(entry); } catch(Exception ex) { MessageBox.Show(this,"Operation output may exist, but history could not be archived: "+ex.Message,"History error"); } }
     readonly TextBox source = new() { Dock = DockStyle.Fill, ReadOnly = true };
     readonly TextBox target = new() { Dock = DockStyle.Fill, ReadOnly = true };
     readonly TextBox sourceFile = new() { Dock = DockStyle.Fill };
@@ -81,9 +87,13 @@ sealed class MainForm : Form
                 (name.Contains(search.Text,StringComparison.OrdinalIgnoreCase) || type.Contains(search.Text,StringComparison.OrdinalIgnoreCase));
         }
     }
-    public MainForm()
+    public MainForm(WorkspaceStore store, CustomerProfile? customer, string savedSource)
     {
-        Text = "PDLM v" + AppVersion + " | DB Compare"; ClientSize = new Size(1208, 782);
+        this.store=store; this.customer=customer;
+        sourceConnection=savedSource; targetConnection=customer?.Connection??"";
+        // Saved SQL credentials are deliberately not persisted; require a successful reconnect.
+        FormClosing+=(_,e)=>{if(operationBusy)e.Cancel=true;};
+        Text = "PDLM v" + AppVersion + " | "+store.Product+" | "+(customer?.Name??"Standalone")+" | DB Compare"; ClientSize = new Size(1208, 782);
         MinimumSize = new Size(1000, 700); StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Dpi; Font = new Font("Segoe UI", 9);
         BackColor = C("#f5f7fb"); ForeColor = C("#162540");
@@ -102,9 +112,10 @@ sealed class MainForm : Form
         intro.Controls.Add(tag,1,0); intro.SetRowSpan(tag,2); tag.Margin = new Padding(0,20,0,20); layout.Controls.Add(intro,0,1);
         var inputs = connectionInputs = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
         inputs.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50)); inputs.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
+        bool Ready(string conn) { if(string.IsNullOrWhiteSpace(conn))return false; var b=new SqlConnectionStringBuilder(conn); return b.IntegratedSecurity || b.Password.Length>0; }
         void RefreshReady()
         {
-            bool a = sourceConnection.Length > 0 || sourceFile.Text.Length > 0, b = targetConnection.Length > 0 || targetFile.Text.Length > 0;
+            bool a = Ready(sourceConnection) || sourceFile.Text.Length > 0, b = Ready(targetConnection) || targetFile.Text.Length > 0;
             readiness.Text = a && b ? "Both inputs are ready" : "Choose Source and Target to compare";
             readiness.ForeColor = a && b ? C("#16654c") : C("#52627b");
         }
@@ -141,6 +152,7 @@ sealed class MainForm : Form
                 using var dialog = new ConnectionDialog(isSource ? "Source" : "Target",isSource ? sourceConnection : targetConnection);
                 if(dialog.ShowDialog(this) != DialogResult.OK) return;
                 if(isSource) { sourceConnection = dialog.ConnectionString; sourceFile.Clear(); } else { targetConnection = dialog.ConnectionString; targetFile.Clear(); }
+                try { if(isSource)store.SourceConnection=WorkspaceStore.WithoutPassword(sourceConnection); else if(customer!=null)customer.Connection=WorkspaceStore.WithoutPassword(targetConnection); store.Save(); } catch(Exception ex) { MessageBox.Show(this,"Connection established but profile could not be saved: "+ex.Message); }
                 fileMode = false; UpdateCard();
             }
             void Import()
@@ -160,6 +172,8 @@ sealed class MainForm : Form
                 fileMode = true; UpdateCard();
             }
             live.Click += (_,_) => Connect(); file.Click += (_,_) => Import(); edit.Click += (_,_) => { if(fileMode) Import(); else Connect(); };
+            var saved=isSource?sourceConnection:targetConnection;
+            if(!string.IsNullOrWhiteSpace(saved)){var cs=new SqlConnectionStringBuilder(saved);detail.Text=cs.InitialCatalog;sub.Text="SQL Server · "+cs.DataSource;state.Text="Saved profile";edit.Text="Edit connection";}
             return card;
         }
         inputs.Controls.Add(Card(true),0,0); inputs.Controls.Add(Card(false),1,0); layout.Controls.Add(inputs,0,2);
@@ -242,6 +256,7 @@ sealed class MainForm : Form
 
     void Busy(bool busy)
     {
+        operationBusy=busy;
         extractSource.Enabled = extractTarget.Enabled = !busy;
         compare.Enabled = !busy; generate.Enabled = select.Enabled = clear.Enabled = !busy && result != null;
         grid.Enabled = !busy; deletes.Enabled = !busy; search.Enabled = filter.Enabled = !busy; if (connectionInputs != null) connectionInputs.Enabled = !busy;
@@ -293,9 +308,10 @@ sealed class MainForm : Form
                 using (var verified = DacPackage.Load(temporary)) { }
                 File.Move(temporary, destination, true);
             });
+            var entry=NewRecord(isSource?"Source DACPAC export":"Target DACPAC export","Exported",name); if(isSource)entry.Source=destination;else entry.Target=destination; Archive(entry);
             status.Text = "DACPAC saved: " + destination;
             MessageBox.Show(this, "Schema-only DACPAC exported successfully. No database changes executed.\n\n" + destination, "PDLM", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        } catch (Exception ex) { status.Text = "DACPAC export failed."; ShowFailure(isSource ? "Source DACPAC export" : "Target DACPAC export", ex, diagnostics); }
+        } catch (Exception ex) { Archive(NewRecord(isSource?"Source DACPAC export":"Target DACPAC export","Failed",name)); status.Text = "DACPAC export failed."; ShowFailure(isSource ? "Source DACPAC export" : "Target DACPAC export", ex, diagnostics); }
         finally { try { File.Delete(temporary); } catch { } Busy(false); }
     }
 
@@ -329,9 +345,10 @@ sealed class MainForm : Form
                 grid.Rows.Add(false, d.UpdateAction.ToString(), obj?.ObjectType.Name ?? "Property", obj?.Name.ToString() ?? "(model property)", d.SourceObject == null ? "—" : "Present", d.TargetObject == null ? "—" : "Present", d.UpdateAction.ToString() == "Add" ? "Not in target" : d.UpdateAction.ToString() == "Delete" ? "Not in source" : "Definition differs");
             }
             UpdateSummary(); comparedAt.Text = "Last compared " + DateTime.Now.ToString("g"); ApplyFilter();
+            var entry=NewRecord("Comparison","Compared",database??"");entry.Source=srcPath!;entry.Target=dstPath!;entry.Changes=CaptureChanges();Archive(entry);
             status.Text = $"{nodes.Length} differences. Select desired objects. Snapshots: {output}";
         }
-        catch (Exception ex) { result = null; status.Text = "Failed: " + stage; ShowFailure(stage, ex, diagnostics); }
+        catch (Exception ex) { result = null; Archive(NewRecord("Comparison","Failed",db)); status.Text = "Failed: " + stage; ShowFailure(stage, ex, diagnostics); }
         finally { Busy(false); }
     }
 
@@ -402,9 +419,10 @@ sealed class MainForm : Form
             var file = Path.Combine(output!, "Update-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..6] + ".sql");
             File.WriteAllText(file, script, new System.Text.UTF8Encoding(true));
             File.WriteAllLines(Path.ChangeExtension(file, ".selection.txt"), nodes.Where((d,i) => chosen[i]).Select(Key));
+            var entry=NewRecord("SQL export","Generated",database??"");entry.Source=srcPath!;entry.Target=dstPath!;entry.Script=file;entry.Changes=CaptureChanges();Archive(entry);
             status.Text = "Script saved: " + file;
             MessageBox.Show("SQLCMD script exported. In SSMS enable Query > SQLCMD Mode. Review and test on a restored database. No database changes executed.\n" + file);
-        } catch (Exception ex) { status.Text = "Script generation blocked."; ShowFailure("Generate selected SQL", ex); }
+        } catch (Exception ex) { var failed=NewRecord("SQL generation","Failed",database??"");failed.Changes=CaptureChanges();Archive(failed); status.Text = "Script generation blocked."; ShowFailure("Generate selected SQL", ex); }
         finally { Busy(false); }
     }
 }
