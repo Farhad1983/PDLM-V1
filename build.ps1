@@ -22,4 +22,7 @@ $dist = Join-Path $PSScriptRoot 'dist'
 if (Test-Path -LiteralPath $dist) { Remove-Item -LiteralPath $dist -Recurse -Force }
 dotnet publish src/PDLM.Desktop/PDLM.Desktop.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o dist
 if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+$version = (Get-Item -LiteralPath $exe).VersionInfo
+Write-Host "PDLM version: $($version.ProductVersion)"
+Write-Host "File version: $($version.FileVersion)"
 Write-Host "Executable: $exe"
