@@ -12,7 +12,12 @@ sealed class ConnectionDialog : Form
     readonly ComboBox db = new() { Dock = DockStyle.Fill };
     readonly ComboBox encryption = new() { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
     readonly CheckBox trust = new() { Text = "Trust server certificate (only for trusted environments)", AutoSize = true };
-    readonly CheckBox remember = new() { Text = "Remember server and database (never password)", AutoSize = true, Checked = true };
+    readonly CheckBox remember = new() { Text = "Save connection profile", AutoSize = true, Checked = true };
+    readonly ComboBox profiles = new() { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
+    readonly TextBox profileName = new() { Dock = DockStyle.Fill, PlaceholderText = "Optional friendly name" };
+    readonly Button removeProfile = new() { Text = "Delete selected profile", AutoSize = true };
+    bool restoring;
+    bool running;
     readonly NumericUpDown timeout = new() { Minimum = 3, Maximum = 120, Value = 15, Dock = DockStyle.Fill };
     readonly Button test = new() { Text = "Test && Load Databases", AutoSize = true };
     readonly Button connect = new() { Text = "Connect", AutoSize = true };
@@ -22,7 +27,10 @@ sealed class ConnectionDialog : Form
     readonly ErrorProvider errors = new() { BlinkStyle = ErrorBlinkStyle.NeverBlink };
     bool serverVerified;
     static string HistoryPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PDLM", "connections.json");
-    sealed record Profile(string Server, string Database, bool Windows, bool Encrypt, bool Trust);
+    sealed record Profile(string Server, string Database, bool Windows, bool Encrypt, bool Trust, string? Login = null, int Timeout = 15, string? Name = null, DateTimeOffset? LastUsed = null)
+    {
+        public override string ToString() => (string.IsNullOrWhiteSpace(Name) ? "" : Name + " | ") + Server + " / " + Database + " / " + (Login ?? (Windows ? "Windows" : "SQL login")) + (LastUsed is { } t ? " | " + t.ToLocalTime().ToString("yyyy-MM-dd HH:mm") : "");
+    }
     List<Profile> history = [];
     public string ConnectionString { get; private set; } = "";
 
@@ -34,28 +42,35 @@ sealed class ConnectionDialog : Form
         AutoScaleMode = AutoScaleMode.Dpi;
         FormBorderStyle = FormBorderStyle.Sizable; MaximizeBox = false; MinimizeBox = false;
         Font = new Font("Segoe UI", 10);
-        ClientSize = new Size(560, 420);
-        MinimumSize = SizeFromClientSize(new Size(540, 420));
-        var root = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, AutoScroll = true, ColumnCount = 1, RowCount = 6, Padding = new Padding(12), GrowStyle = TableLayoutPanelGrowStyle.FixedSize };
-        for (int i = 0; i < 6; i++) root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        ClientSize = new Size(760, 520);
+        MinimumSize = SizeFromClientSize(new Size(640, 520));
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, AutoScroll = true, ColumnCount = 1, RowCount = 7, Padding = new Padding(12), GrowStyle = TableLayoutPanelGrowStyle.FixedSize };
+        for (int i = 0; i < 7; i++) root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         errors.ContainerControl = this;
         root.Controls.Add(new Label { Text = "Connect to Database Engine", Font = new Font("Segoe UI", 16, FontStyle.Bold), AutoSize = true, Dock = DockStyle.Fill }, 0, 0);
-        fields.Dock = DockStyle.Fill; fields.AutoSize = false; fields.RowCount = 7; fields.Height = 224; fields.Margin = new Padding(0,4,0,4);
+        fields.Dock = DockStyle.Fill; fields.AutoSize = false; fields.RowCount = 9; fields.Height = 288; fields.Margin = new Padding(0,4,0,4);
         fields.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 145)); fields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         int fieldRow = 0;
         void Row(string caption, Control control) { int i = fieldRow++; fields.RowStyles.Add(new RowStyle(SizeType.Absolute, 32)); fields.Controls.Add(new Label { Text = caption, AutoSize = true, Anchor = AnchorStyles.Left },0,i); control.Margin = new Padding(3,3,22,3); control.Dock = DockStyle.Fill; fields.Controls.Add(control,1,i); }
         auth.Items.AddRange(["Windows Authentication", "SQL Server Authentication"]); auth.SelectedIndex = 0;
         encryption.Items.AddRange(["Mandatory (recommended)", "Optional"]); encryption.SelectedIndex = 0;
-        Row("Server name", server); Row("Authentication",auth); Row("Login",login); Row("Password",password); Row("Database",db); Row("Encryption",encryption); Row("Connection timeout",timeout);
-        root.RowStyles[1] = new RowStyle(SizeType.Absolute, 232);
+        Row("Saved profiles", profiles); Row("Profile name", profileName); Row("Server name", server); Row("Authentication",auth); Row("Login",login); Row("Password",password); Row("Database",db); Row("Encryption",encryption); Row("Connection timeout",timeout);
+        root.RowStyles[1] = new RowStyle(SizeType.Absolute, 296);
         root.Controls.Add(fields,0,1); root.Controls.Add(trust,0,2); root.Controls.Add(remember,0,3);
-        var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true }; buttons.Controls.AddRange([test,connect,cancel]); root.Controls.Add(buttons,0,4); root.Controls.Add(status,0,5);
+        var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true }; buttons.Controls.AddRange([test,connect,cancel]); root.Controls.Add(removeProfile,0,4); root.Controls.Add(buttons,0,5); root.Controls.Add(status,0,6);
         Controls.Add(root); CancelButton = cancel;
         auth.SelectedIndexChanged += (_,_) => ToggleAuth();
-        server.SelectionChangeCommitted += (_,_) => { var p = history.FirstOrDefault(x => x.Server == server.Text); if (p != null) { auth.SelectedIndex = p.Windows ? 0 : 1; db.Text = p.Database; encryption.SelectedIndex = p.Encrypt ? 0 : 1; trust.Checked = p.Trust; login.Clear(); password.Clear(); } };
-        try { if(File.Exists(HistoryPath)) history = JsonSerializer.Deserialize<List<Profile>>(File.ReadAllText(HistoryPath)) ?? []; } catch { }
-        server.Items.AddRange(history.Select(x => x.Server).Distinct().Cast<object>().ToArray());
+        try { if(File.Exists(HistoryPath)) history = JsonSerializer.Deserialize<List<Profile>>(File.ReadAllText(HistoryPath)) ?? []; } catch { status.Text = "Could not read saved profiles."; }
+        RefreshProfiles();
+        profiles.SelectionChangeCommitted += (_,_) => { if(profiles.SelectedItem is Profile p) RestoreProfile(p); };
+        removeProfile.Click += (_,_) => {
+            if(profiles.SelectedItem is not Profile p) return;
+            if(MessageBox.Show(this, "Delete this saved profile?", "PDLM", MessageBoxButtons.YesNo, MessageBoxIcon.Question)!=DialogResult.Yes) return;
+            var next = history.Where(x => x != p).ToList();
+            try { Persist(next); history = next; RefreshProfiles(); password.Clear(); status.Text="Profile deleted."; }
+            catch { status.Text="Could not delete profile from local storage."; }
+        };
         if (!string.IsNullOrWhiteSpace(existing)) {
             try { var c = new SqlConnectionStringBuilder(existing); server.Text = c.DataSource; db.Text = c.InitialCatalog; auth.SelectedIndex = c.IntegratedSecurity ? 0 : 1; login.Text = c.UserID; password.Text = c.Password; trust.Checked = c.TrustServerCertificate; encryption.SelectedIndex = c.Encrypt.ToString().Equals("Optional",StringComparison.OrdinalIgnoreCase) || c.Encrypt.ToString().Equals("False",StringComparison.OrdinalIgnoreCase) ? 1 : 0; timeout.Value = Math.Clamp(c.ConnectTimeout,3,120); } catch { }
         }
@@ -71,10 +86,38 @@ sealed class ConnectionDialog : Form
         connect.Click += async (_,_) => await Run(false,true);
         AcceptButton = test;
     }
+    static bool SameIdentity(Profile a, Profile b) =>
+        string.Equals(a.Server,b.Server,StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(a.Database,b.Database,StringComparison.Ordinal) &&
+        a.Windows==b.Windows && string.Equals(a.Login,b.Login,StringComparison.Ordinal);
+    static void Persist(List<Profile> items)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(HistoryPath)!);
+        var temp=HistoryPath+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try { File.WriteAllText(temp,JsonSerializer.Serialize(items,new JsonSerializerOptions { WriteIndented=true })); File.Move(temp,HistoryPath,true); }
+        finally { if(File.Exists(temp)) File.Delete(temp); }
+    }
+    void RefreshProfiles()
+    {
+        profiles.Items.Clear(); profiles.Items.AddRange(history.OrderByDescending(p=>p.LastUsed).Cast<object>().ToArray());
+        server.Items.Clear(); server.Items.AddRange(history.Select(p=>p.Server).Distinct(StringComparer.OrdinalIgnoreCase).Cast<object>().ToArray());
+    }
+    void RestoreProfile(Profile p)
+    {
+        restoring=true;
+        try {
+            server.Text=p.Server; auth.SelectedIndex=p.Windows?0:1; login.Text=p.Windows?"":p.Login??"";
+            password.Clear(); encryption.SelectedIndex=p.Encrypt?0:1; trust.Checked=p.Trust;
+            timeout.Value=Math.Clamp(p.Timeout,3,120); profileName.Text=p.Name??""; db.Items.Clear(); db.Text=p.Database;
+            remember.Checked=true;
+            serverVerified=false; status.Text="Profile loaded. Enter password if required, then connect or reload databases.";
+        } finally { restoring=false; ToggleAuth(); ValidateFields(false,false); UpdateButtons(); }
+    }
     protected override void Dispose(bool disposing) { if(disposing) errors.Dispose(); base.Dispose(disposing); }
     void ToggleAuth() { login.Enabled = password.Enabled = auth.SelectedIndex == 1; }
     void InvalidateServer()
     {
+        if(restoring) return;
         serverVerified = false;
         db.Items.Clear();
         db.Text = "";
@@ -84,7 +127,7 @@ sealed class ConnectionDialog : Form
     }
     void UpdateButtons()
     {
-        connect.Enabled = serverVerified && !string.IsNullOrWhiteSpace(db.Text);
+        connect.Enabled = !running && !string.IsNullOrWhiteSpace(db.Text);
     }
     static bool ValidServer(string value)
     {
@@ -131,6 +174,7 @@ sealed class ConnectionDialog : Form
     async Task Run(bool list, bool accept)
     {
         if (!ValidateFields(list, true)) { status.Text = "Correct the highlighted connection fields."; return; }
+        running=true; removeProfile.Enabled=false;
         if (list) { serverVerified = false; db.Items.Clear(); }
         fields.Enabled = trust.Enabled = remember.Enabled = test.Enabled = connect.Enabled = cancel.Enabled = false;
         ControlBox = false;
@@ -155,7 +199,12 @@ sealed class ConnectionDialog : Form
                 if(accept) {
                     ConnectionString = c.ConnectionString;
                     if(remember.Checked) {
-                        try { history.RemoveAll(x => x.Server.Equals(c.DataSource,StringComparison.OrdinalIgnoreCase)); history.Insert(0,new Profile(c.DataSource,c.InitialCatalog,c.IntegratedSecurity,encryption.SelectedIndex == 0,c.TrustServerCertificate)); Directory.CreateDirectory(Path.GetDirectoryName(HistoryPath)!); File.WriteAllText(HistoryPath,JsonSerializer.Serialize(history.Take(20).ToList())); } catch { }
+                        try {
+                            var user = c.IntegratedSecurity ? System.Security.Principal.WindowsIdentity.GetCurrent().Name : c.UserID;
+                            var p = new Profile(c.DataSource,c.InitialCatalog,c.IntegratedSecurity,encryption.SelectedIndex==0,c.TrustServerCertificate,user,c.ConnectTimeout,profileName.Text.Trim(),DateTimeOffset.UtcNow);
+                            var next = history.Where(old => !SameIdentity(old,p)).Prepend(p).ToList();
+                            Persist(next); history=next;
+                        } catch { MessageBox.Show(this,"Connected successfully, but the profile could not be saved.","PDLM",MessageBoxButtons.OK,MessageBoxIcon.Warning); }
                     }
                     DialogResult = DialogResult.OK; Close();
                 }
@@ -163,6 +212,6 @@ sealed class ConnectionDialog : Form
         } catch(SqlException ex) { status.Text = "SQL connection failed (error " + ex.Number + "). Check server, authentication, TLS and database access."; }
         catch(InvalidOperationException ex) { status.Text = ex.Message; }
         catch(Exception) { status.Text = "Connection failed. Check connection settings."; }
-        finally { if(!IsDisposed) { fields.Enabled = trust.Enabled = remember.Enabled = test.Enabled = cancel.Enabled = true; ControlBox = true; ToggleAuth(); UpdateButtons(); if(list && serverVerified && db.Items.Count > 0) { db.Focus(); db.DroppedDown = true; } } }
+        finally { running=false; if(!IsDisposed) { removeProfile.Enabled=true; fields.Enabled = trust.Enabled = remember.Enabled = test.Enabled = cancel.Enabled = true; ControlBox = true; ToggleAuth(); UpdateButtons(); if(list && serverVerified && db.Items.Count > 0) { db.Focus(); db.DroppedDown = true; } } }
     }
 }
