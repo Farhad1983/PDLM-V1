@@ -19,14 +19,14 @@ sealed class HistoryDetailForm : Form
         this.store=store;this.record=record;
         Text="PDLM v"+Application.ProductVersion+" | Export details";WindowState=FormWindowState.Maximized;Font=new Font("Segoe UI",10);
         var root=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=5,Padding=new Padding(16)};
-        foreach(var h in new[]{65,45,45})root.RowStyles.Add(new RowStyle(SizeType.Absolute,h));
+        foreach(var h in new[]{65,85,45})root.RowStyles.Add(new RowStyle(SizeType.Absolute,h));
         root.RowStyles.Add(new RowStyle(SizeType.Percent,40));root.RowStyles.Add(new RowStyle(SizeType.Percent,60));
         root.Controls.Add(new Label{Dock=DockStyle.Fill,Text=record.Product+" / "+(store.Customers.FirstOrDefault(c=>c.Id==record.CustomerId)?.Name??"Standalone")+" / "+record.Database+"\n"+record.Kind+" | "+record.Time.ToLocalTime().ToString("F")+" | "+record.User+" | v"+record.Version,BackColor=Color.FromArgb(17,29,53),ForeColor=Color.White,Font=new Font("Segoe UI",12)},0,0);
-        var files=new FlowLayoutPanel{Dock=DockStyle.Fill};files.Controls.AddRange([Download("Save source DACPAC",record.Source),Download("Save target DACPAC",record.Target),Download("Save generated SQL",record.Script),new Button{Text="Close",DialogResult=DialogResult.OK,AutoSize=true}]);root.Controls.Add(files,0,1);
+        var files=new FlowLayoutPanel{Dock=DockStyle.Fill,AutoScroll=true,WrapContents=true};files.Controls.AddRange([Download("Save source DACPAC",record.Source),Download("Save target DACPAC",record.Target),Download("Save generated SQL",record.Script),ViewSql("View generated SQL",record.Script),Download("Save comparison SQL",record.ComparisonScript),ViewSql("View comparison SQL",record.ComparisonScript),new Button{Text="Close",DialogResult=DialogResult.OK,AutoSize=true}]);root.Controls.Add(files,0,1);
         var bar=new FlowLayoutPanel{Dock=DockStyle.Fill};state.Items.AddRange(["Generated","Exported","Applied (reported)","Failed (reported)","Cancelled","Closed","Compared"]);if(!state.Items.Contains(record.Status))state.Items.Add(record.Status);state.SelectedItem=record.Status;
         var save=new Button{Text="Save status",AutoSize=true};save.Click+=(_,_)=>SaveStatus();
         state.Enabled=save.Enabled=note.Enabled=record.Kind=="SQL export"&&File.Exists(record.Script);
-        bar.Controls.AddRange([state,note,save,ai]);root.Controls.Add(bar,0,2);
+        var open=new Button{Text="Open full change details",AutoSize=true};open.Click+=(_,_)=>OpenChange();bar.Controls.AddRange([state,note,save,ai,open]);root.Controls.Add(bar,0,2);
         changes.Columns.Add(new DataGridViewCheckBoxColumn{HeaderText="Selected",FillWeight=15});changes.Columns.Add("Action","Action");changes.Columns.Add("Type","Type");changes.Columns.Add("Object","Object");changes.Columns[3].FillWeight=180;
         foreach(var c in record.Changes){int i=changes.Rows.Add(c.Selected,c.Action,c.Type,c.Name);changes.Rows[i].Tag=c;}root.Controls.Add(changes,0,3);
         var tabs=new TabControl{Dock=DockStyle.Fill};
@@ -34,10 +34,12 @@ sealed class HistoryDetailForm : Form
         var sql=new TabPage("Before (target) / After (source)");sql.Controls.Add(split);tabs.TabPages.Add(sql);
         var explain=new TabPage("Change analysis");explain.Controls.Add(analysis);tabs.TabPages.Add(explain);
         var audit=new TabPage("Status history");audit.Controls.Add(events);tabs.TabPages.Add(audit);root.Controls.Add(tabs,0,4);Controls.Add(root);
-        changes.SelectionChanged+=(_,_)=>ShowChange();ai.Click+=async(_,_)=>{tabs.SelectedTab=explain;await ExplainAsync();};
+        changes.SelectionChanged+=(_,_)=>ShowChange();changes.CellDoubleClick+=(_,e)=>{if(e.RowIndex>=0)OpenChange();};ai.Click+=async(_,_)=>{tabs.SelectedTab=explain;await ExplainAsync();};
         FormClosing+=(_,e)=>{if(busy)e.Cancel=true;};Shown+=(_,_)=>{if(split.Width>120)split.SplitterDistance=split.Width/2;};
         ShowChange();ShowEvents();
     }
+    void OpenChange(){if(changes.CurrentRow?.Tag is ChangeRecord c){using var d=new ChangeDetailWindow(c);d.ShowDialog(this);}}
+    Button ViewSql(string title,string path){var b=new Button{Text=title,AutoSize=true,Enabled=File.Exists(path)};b.Click+=(_,_)=>{try{using var d=new SqlViewerWindow(title,path);d.ShowDialog(this);}catch(Exception ex){MessageBox.Show(this,ex.Message);}};return b;}
     Button Download(string title,string path)
     {
         var b=new Button{Text=title,AutoSize=true,Enabled=File.Exists(path)};b.Click+=(_,_)=>{
