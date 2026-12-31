@@ -66,6 +66,7 @@ sealed class WorkspaceForm : Form
     readonly TextBox product=new(){Width=220};
     readonly Label sourceLabel=new(){AutoSize=true};
     string sourceSession="";
+    readonly Dictionary<Guid,string> customerSessions=new();
     CustomerProfile? Selected => customers.SelectedItem as CustomerProfile;
     public WorkspaceForm()
     {
@@ -89,8 +90,8 @@ sealed class WorkspaceForm : Form
     void ConfigureSource(){using var d=new ConnectionDialog("Product source",sourceSession.Length>0?sourceSession:store.SourceConnection);if(d.ShowDialog(this)!=DialogResult.OK)return;sourceSession=d.ConnectionString;store.SourceConnection=WorkspaceStore.WithoutPassword(sourceSession);store.Save();RefreshSource();}
     void RefreshCustomers(Guid? id=null){customers.Items.Clear();foreach(var c in store.Customers.OrderBy(c=>c.Name))customers.Items.Add(c);if(id.HasValue)for(int i=0;i<customers.Items.Count;i++)if(((CustomerProfile)customers.Items[i]).Id==id)customers.SelectedIndex=i;if(customers.SelectedIndex<0&&customers.Items.Count>0)customers.SelectedIndex=0;RefreshHistory();}
     void AddCustomer(){using var d=new Form{Text="New customer",ClientSize=new Size(450,120),StartPosition=FormStartPosition.CenterParent};var name=new TextBox{Dock=DockStyle.Top,PlaceholderText="Customer name"};var ok=new Button{Text="Add",Dock=DockStyle.Bottom,DialogResult=DialogResult.OK};d.Controls.Add(name);d.Controls.Add(ok);d.AcceptButton=ok;if(d.ShowDialog(this)!=DialogResult.OK)return;var n=name.Text.Trim();if(n.Length==0||store.Customers.Any(c=>string.Equals(c.Name,n,StringComparison.OrdinalIgnoreCase)))throw new InvalidOperationException("Enter a unique customer name.");var c=new CustomerProfile{Name=n};store.Customers.Add(c);store.Save();RefreshCustomers(c.Id);}
-    void ConfigureCustomer(){if(Selected is not {} c)return;using var d=new ConnectionDialog(c.Name,c.Connection);if(d.ShowDialog(this)!=DialogResult.OK)return;c.Connection=WorkspaceStore.WithoutPassword(d.ConnectionString);store.Save();}
-    void OpenTools(CustomerProfile? c){using var d=new MainForm(store,c,sourceSession.Length>0?sourceSession:store.SourceConnection);d.ShowDialog(this);RefreshSource();RefreshHistory();}
+    void ConfigureCustomer(){if(Selected is not {} c)return;using var d=new ConnectionDialog(c.Name,customerSessions.TryGetValue(c.Id,out var session)?session:c.Connection);if(d.ShowDialog(this)!=DialogResult.OK)return;customerSessions[c.Id]=d.ConnectionString;c.Connection=WorkspaceStore.WithoutPassword(d.ConnectionString);store.Save();}
+    void OpenTools(CustomerProfile? c){using var d=new MainForm(store,c,sourceSession.Length>0?sourceSession:store.SourceConnection,c!=null&&customerSessions.TryGetValue(c.Id,out var session)?session:c?.Connection??"");d.ShowDialog(this);sourceSession=d.SourceSession;if(c!=null){if(d.TargetSession.Length>0)customerSessions[c.Id]=d.TargetSession;else customerSessions.Remove(c.Id);}RefreshSource();RefreshHistory();}
     void RefreshHistory(){history.Rows.Clear();foreach(var r in store.Records.Where(r=>r.CustomerId==(Selected?.Id??Guid.Empty)).OrderByDescending(r=>r.Time)){int i=history.Rows.Add(r.Time.ToLocalTime().ToString("g"),r.Kind,r.Database,r.Status,r.Changes.Count(c=>c.Selected),r.Version,r.User);history.Rows[i].Tag=r;}}
     void OpenHistory(){if(history.CurrentRow?.Tag is not ExportRecord r)return;using var d=new HistoryDetailForm(store,r);d.ShowDialog(this);RefreshHistory();}
 }
