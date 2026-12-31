@@ -87,10 +87,12 @@ sealed class MainForm : Form
                 (name.Contains(search.Text,StringComparison.OrdinalIgnoreCase) || type.Contains(search.Text,StringComparison.OrdinalIgnoreCase));
         }
     }
-    public MainForm(WorkspaceStore store, CustomerProfile? customer, string savedSource)
+    public string SourceSession => sourceConnection;
+    public string TargetSession => targetConnection;
+    public MainForm(WorkspaceStore store, CustomerProfile? customer, string savedSource, string savedTarget)
     {
         this.store=store; this.customer=customer;
-        sourceConnection=savedSource; targetConnection=customer?.Connection??"";
+        sourceConnection=savedSource; targetConnection=savedTarget;
         // Saved SQL credentials are deliberately not persisted; require a successful reconnect.
         FormClosing+=(_,e)=>{if(operationBusy)e.Cancel=true;};
         Text = "PDLM v" + AppVersion + " | "+store.Product+" | "+(customer?.Name??"Standalone")+" | DB Compare"; ClientSize = new Size(1208, 782);
@@ -112,7 +114,7 @@ sealed class MainForm : Form
         intro.Controls.Add(tag,1,0); intro.SetRowSpan(tag,2); tag.Margin = new Padding(0,20,0,20); layout.Controls.Add(intro,0,1);
         var inputs = connectionInputs = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
         inputs.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50)); inputs.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
-        bool Ready(string conn) { if(string.IsNullOrWhiteSpace(conn))return false; var b=new SqlConnectionStringBuilder(conn); return b.IntegratedSecurity || b.Password.Length>0; }
+        bool Ready(string conn) => HasCredentials(conn);
         void RefreshReady()
         {
             bool a = Ready(sourceConnection) || sourceFile.Text.Length > 0, b = Ready(targetConnection) || targetFile.Text.Length > 0;
@@ -173,7 +175,7 @@ sealed class MainForm : Form
             }
             live.Click += (_,_) => Connect(); file.Click += (_,_) => Import(); edit.Click += (_,_) => { if(fileMode) Import(); else Connect(); };
             var saved=isSource?sourceConnection:targetConnection;
-            if(!string.IsNullOrWhiteSpace(saved)){var cs=new SqlConnectionStringBuilder(saved);detail.Text=cs.InitialCatalog;sub.Text="SQL Server · "+cs.DataSource;state.Text="Saved profile";edit.Text="Edit connection";}
+            if(!string.IsNullOrWhiteSpace(saved)){var cs=new SqlConnectionStringBuilder(saved);detail.Text=cs.InitialCatalog;sub.Text="SQL Server · "+cs.DataSource;state.Text=HasCredentials(saved)?"Credentials available":"Password required";edit.Text="Edit connection";}
             return card;
         }
         inputs.Controls.Add(Card(true),0,0); inputs.Controls.Add(Card(false),1,0); layout.Controls.Add(inputs,0,2);
@@ -246,6 +248,7 @@ sealed class MainForm : Form
         }
         var cs = new SqlConnectionStringBuilder(connection);
         if (string.IsNullOrWhiteSpace(cs.InitialCatalog) || string.IsNullOrWhiteSpace(cs.DataSource)) throw new InvalidOperationException("Connection requires server and Initial Catalog.");
+        if(!HasCredentials(connection))throw new InvalidOperationException("SQL connection credentials are incomplete. Reconnect before extraction.");
         var dac = new DacServices(cs.ConnectionString);
         dac.Message += (_, e) => diagnostics?.Enqueue(e.Message.ToString());
         dac.Extract(path, cs.InitialCatalog, "PDLM", new Version(1,0,0), extractOptions: new DacExtractOptions { ExtractAllTableData = false });
@@ -288,8 +291,15 @@ sealed class MainForm : Form
         dialog.ShowDialog(this);
     }
 
+    static bool HasCredentials(string conn) { if(string.IsNullOrWhiteSpace(conn))return false; var b=new SqlConnectionStringBuilder(conn); return b.DataSource.Length>0 && b.InitialCatalog.Length>0 && (b.IntegratedSecurity || (b.UserID.Length>0 && b.Password.Length>0)); }
+    bool RequireCredentials(bool isSource, bool allowFile) {
+        if(allowFile && !string.IsNullOrWhiteSpace(isSource?sourceFile.Text:targetFile.Text))return true;
+        if(HasCredentials(isSource?sourceConnection:targetConnection))return true;
+        MessageBox.Show(this,"Configure or reconnect the "+(isSource?"Source":"Target")+" database in its connection card. Saved SQL profiles require a password after restart.","Connection required");return false;
+    }
     async Task ExportSnapshot(bool isSource)
     {
+        if(!RequireCredentials(isSource,false))return;
         var connection = isSource ? sourceConnection : targetConnection;
         if (string.IsNullOrWhiteSpace(connection)) { MessageBox.Show(this, "Configure the " + (isSource ? "Source" : "Target") + " SQL Server connection first.", "PDLM"); return; }
         var name = new SqlConnectionStringBuilder(connection).InitialCatalog;
@@ -317,6 +327,7 @@ sealed class MainForm : Form
 
     async Task CaptureAndCompareAsync()
     {
+        if(!RequireCredentials(true,true)||!RequireCredentials(false,true))return;
         result = null; grid.Rows.Clear(); nodes = []; before.Clear(); after.Clear(); UpdateSummary(); Busy(true);
         var stage = "Prepare output folder";
         var diagnostics = new ConcurrentQueue<string>();
